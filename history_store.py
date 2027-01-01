@@ -83,10 +83,10 @@ async def _save_chart_snapshot(
     region_code: str,
     region_name: str,
     items: list[dict[str, object]],
+    fetched_at: datetime,
 ) -> None:
     pool = await get_pool()
     item_rows = _snapshot_item_rows(items)
-    fetched_at = datetime.now(timezone.utc)
     snapshot_date = fetched_at.date()
     snapshot_hour = fetched_at.hour
 
@@ -98,11 +98,6 @@ async def _save_chart_snapshot(
                     INSERT INTO itunes_chart_snapshots
                         (region_code, region_name, chart_type, snapshot_date, snapshot_hour, fetched_at, item_count)
                     VALUES ($1, $2, $3, $4, $5, $6, $7)
-                    ON CONFLICT (region_code, chart_type, snapshot_date, snapshot_hour)
-                    DO UPDATE SET
-                        region_name = EXCLUDED.region_name,
-                        fetched_at = EXCLUDED.fetched_at,
-                        item_count = EXCLUDED.item_count
                     RETURNING id
                     """,
                     region_code,
@@ -140,9 +135,10 @@ async def save_chart_snapshots(
     if not snapshots:
         return
 
+    fetched_at = datetime.now(timezone.utc)
     results = await asyncio.gather(
         *(
-            _save_chart_snapshot(chart_type, region_code, region_name, items)
+            _save_chart_snapshot(chart_type, region_code, region_name, items, fetched_at)
             for region_code, region_name, items in snapshots
         ),
         return_exceptions=True,
@@ -187,6 +183,32 @@ async def list_history_calendar(year: int | None, month: int | None) -> dict[str
     }
 
 
+async def list_history_snapshot_times(
+    snapshot_date: date,
+    chart_type: str,
+    snapshot_hour: int,
+) -> list[datetime]:
+    pool = await get_pool()
+    try:
+        async with pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                SELECT DISTINCT (date_trunc('minute', fetched_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS snapshot_time
+                FROM itunes_chart_snapshots
+                WHERE snapshot_date = $1
+                  AND chart_type = $2
+                  AND snapshot_hour = $3
+                ORDER BY snapshot_time DESC
+                """,
+                snapshot_date,
+                chart_type,
+                snapshot_hour,
+            )
+    except Exception as error:
+        raise HistoryStorageError("Could not read chart snapshot times.") from error
+    return [row["snapshot_time"] for row in rows]
+
+
 async def list_previous_chart_ranks(chart_type: str) -> tuple[dict[str, dict[str, int]], set[str]]:
     pool = await get_pool()
     try:
@@ -227,6 +249,7 @@ async def list_history_snapshots(
     chart_type: str | None,
     snapshot_date: date | None,
     snapshot_hour: int | None,
+    snapshot_minute: int | None,
     limit: int,
     offset: int,
 ) -> tuple[list[dict[str, object]], int]:
@@ -236,6 +259,7 @@ async def list_history_snapshots(
         AND ($2::text IS NULL OR chart_type = $2)
         AND ($3::date IS NULL OR snapshot_date = $3)
         AND ($4::smallint IS NULL OR snapshot_hour = $4)
+        AND ($5::smallint IS NULL OR EXTRACT(MINUTE FROM fetched_at AT TIME ZONE 'UTC')::smallint = $5)
     """
 
     try:
@@ -246,6 +270,7 @@ async def list_history_snapshots(
                 chart_type,
                 snapshot_date,
                 snapshot_hour,
+                snapshot_minute,
             )
             rows = await connection.fetch(
                 f"""
@@ -254,7 +279,7 @@ async def list_history_snapshots(
                     FROM itunes_chart_snapshots
                     WHERE {where}
                     ORDER BY snapshot_date DESC, fetched_at DESC, region_name ASC, chart_type ASC, id DESC
-                    LIMIT $5 OFFSET $6
+                    LIMIT $6 OFFSET $7
                 )
                 SELECT
                     s.id AS snapshot_id,
@@ -294,6 +319,7 @@ async def list_history_snapshots(
                 chart_type,
                 snapshot_date,
                 snapshot_hour,
+                snapshot_minute,
                 limit,
                 offset,
             )

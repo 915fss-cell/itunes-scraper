@@ -70,6 +70,12 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
     .hour.available { border-color: color-mix(in srgb, var(--accent) 32%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); color: var(--accent); font-weight: 700; cursor: pointer; }
     .hour.available:hover { border-color: var(--accent); }
     .hour[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+    .times-wrap { margin-top: 1rem; }
+    .times-heading { margin: 0 0 .7rem; font-size: .98rem; font-weight: 700; }
+    .times { display: flex; flex-wrap: wrap; gap: .55rem; }
+    .time-button { min-height: 2.6rem; padding: .55rem .8rem; border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)); border-radius: .55rem; background: color-mix(in srgb, var(--accent) 8%, var(--surface)); color: var(--accent); font-size: .84rem; font-variant-numeric: tabular-nums; font-weight: 700; cursor: pointer; }
+    .time-button:hover { border-color: var(--accent); }
+    .time-button[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
     .status { min-height: 2.3rem; margin: 1rem 0; color: var(--muted); font-size: .9rem; line-height: 1.5; }
     .status.error { color: var(--ink); }
     .results-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.25rem 0 .9rem; }
@@ -125,7 +131,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
   <main>
     <p class="eyebrow">Snapshots from across storefronts</p>
     <h1>Chart history</h1>
-    <p class="intro">Choose a highlighted day, chart, and hour to browse saved worldwide rankings. Movement compares each release with its previous saved update for that storefront; snapshots are grouped by UTC hour.</p>
+    <p class="intro">Choose a highlighted day and chart, then an hour to reveal its saved snapshot times. Select a time to compare worldwide rankings with each release&apos;s previous saved update for that storefront.</p>
 
     <section class="calendar-panel" aria-labelledby="month-title">
       <div class="calendar-heading">
@@ -152,6 +158,10 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       <div class="hours-wrap" id="hours-wrap" hidden>
         <div class="hours-heading"><h3>Choose an hour</h3><span class="timezone">UTC · 24-hour time</span></div>
         <div class="hours" id="hours" role="group" aria-label="Available snapshot hours"></div>
+        <div class="times-wrap" id="times-wrap" hidden>
+          <h4 class="times-heading">Choose a snapshot time</h4>
+          <div class="times" id="times" role="group" aria-label="Available snapshot times"></div>
+        </div>
       </div>
     </section>
 
@@ -166,6 +176,8 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
     const chartButtons = [...document.querySelectorAll("[data-chart]")];
     const hoursWrap = document.querySelector("#hours-wrap");
     const hoursList = document.querySelector("#hours");
+    const timesWrap = document.querySelector("#times-wrap");
+    const timesList = document.querySelector("#times");
     const status = document.querySelector("#status");
     const results = document.querySelector("#chart-results");
     const previousMonthButton = document.querySelector("#previous-month");
@@ -179,6 +191,8 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
     let selectedDate = null;
     let selectedChart = null;
     let selectedHour = null;
+    let selectedMinute = null;
+    let selectedSnapshotTime = null;
     let requestController = null;
     let resultItems = [];
     let resultSnapshots = [];
@@ -206,8 +220,11 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       selectedDate = null;
       selectedChart = null;
       selectedHour = null;
+      selectedMinute = null;
+      selectedSnapshotTime = null;
       selection.hidden = true;
       hoursWrap.hidden = true;
+      timesWrap.hidden = true;
       results.replaceChildren();
       resultItems = [];
       resultSnapshots = [];
@@ -265,8 +282,12 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
     }
 
     function chooseChart(chart) {
+      requestController?.abort();
       selectedChart = chart;
       selectedHour = null;
+      selectedMinute = null;
+      selectedSnapshotTime = null;
+      timesWrap.hidden = true;
       results.replaceChildren();
       resultItems = [];
       resultSnapshots = [];
@@ -282,7 +303,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         button.disabled = !availableHours.includes(hour);
         button.setAttribute("aria-pressed", "false");
         button.setAttribute("aria-label", `${String(hour).padStart(2, "0")}:00 UTC${button.disabled ? ", no saved data" : ", saved data available"}`);
-        button.addEventListener("click", () => loadSelectedHour(hour));
+        button.addEventListener("click", () => loadSnapshotTimes(hour));
         hoursList.append(button);
       }
       status.textContent = `${availableHours.length} saved ${availableHours.length === 1 ? "hour" : "hours"} for ${chartLabels[chart]}.`;
@@ -365,7 +386,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         if (!release.regions.some((entry) => entry.regionCode === item.regionCode)) release.regions.push(item);
       }
       const sorted = [...releases.values()].sort((a, b) => a.title.localeCompare(b.title));
-      if (!sorted.length) return renderEmpty(target, "No chart entries saved", "There are no saved items for this chart and hour.");
+      if (!sorted.length) return renderEmpty(target, "No chart entries saved", "There are no saved items for this snapshot time.");
       for (const release of sorted) {
         release.regions.sort((a, b) => a.region.localeCompare(b.region));
         const card = makeCard(release.title, release.artist, `${release.regions.length} ${release.regions.length === 1 ? "region" : "regions"}`);
@@ -434,7 +455,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       results.replaceChildren();
       const toolbar = document.createElement("div");
       toolbar.className = "results-toolbar";
-      addText(toolbar, "h2", "", `${chartLabels[selectedChart]} · ${String(selectedHour).padStart(2, "0")}:00 UTC`);
+      addText(toolbar, "h2", "", `${chartLabels[selectedChart]} · ${formatSnapshotTime(selectedSnapshotTime)} UTC`);
       const viewSwitch = document.createElement("div");
       viewSwitch.className = "view-switch";
       viewSwitch.setAttribute("role", "group");
@@ -460,16 +481,68 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       else renderRegionView(grid);
     }
 
-    async function loadSelectedHour(hour) {
+    function formatSnapshotTime(value) {
+      return new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC"
+      }).format(new Date(value));
+    }
+
+    async function loadSnapshotTimes(hour) {
       requestController?.abort();
       requestController = new AbortController();
       const controller = requestController;
       selectedHour = hour;
+      selectedMinute = null;
+      selectedSnapshotTime = null;
       for (const button of hoursList.querySelectorAll("button")) {
-        const value = Number(button.textContent.slice(0, 2));
-        button.setAttribute("aria-pressed", String(value === hour));
+        button.setAttribute("aria-pressed", String(Number(button.textContent.slice(0, 2)) === hour));
       }
-      status.textContent = "Loading saved chart results…";
+      timesWrap.hidden = false;
+      timesList.replaceChildren();
+      results.replaceChildren();
+      resultItems = [];
+      resultSnapshots = [];
+      status.className = "status";
+      status.textContent = `Loading saved times for ${String(hour).padStart(2, "0")}:00 UTC…`;
+      try {
+        const params = new URLSearchParams({ date: selectedDate, chart: selectedChart, hour: String(hour) });
+        const response = await fetch(`/api/history/times?${params}`, { signal: controller.signal });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || "Could not load the saved snapshot times.");
+        if (controller !== requestController) return;
+        for (const snapshotTime of payload.times) {
+          const timeLabel = formatSnapshotTime(snapshotTime);
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "time-button";
+          button.textContent = `${timeLabel} UTC`;
+          button.dataset.snapshotTime = snapshotTime;
+          button.setAttribute("aria-pressed", "false");
+          button.setAttribute("aria-label", `Saved chart snapshot at ${formatDay(selectedDate)} ${timeLabel} UTC`);
+          button.addEventListener("click", () => loadSelectedTime(snapshotTime));
+          timesList.append(button);
+        }
+        status.textContent = payload.times.length
+          ? `${payload.times.length} saved snapshot ${payload.times.length === 1 ? "time" : "times"} in ${String(hour).padStart(2, "0")}:00 UTC.`
+          : "No saved snapshots are available in this hour.";
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        status.className = "status error";
+        status.textContent = error.message || "Could not load the saved snapshot times.";
+      }
+    }
+
+    async function loadSelectedTime(snapshotTime) {
+      requestController?.abort();
+      requestController = new AbortController();
+      const controller = requestController;
+      selectedSnapshotTime = snapshotTime;
+      selectedMinute = new Date(snapshotTime).getUTCMinutes();
+      for (const button of timesList.querySelectorAll("button")) {
+        button.setAttribute("aria-pressed", String(button.dataset.snapshotTime === snapshotTime));
+      }
+      status.className = "status";
+      status.textContent = `Loading chart results from ${formatSnapshotTime(snapshotTime)} UTC…`;
       results.replaceChildren();
       resultItems = [];
       resultSnapshots = [];
@@ -478,7 +551,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         let offset = 0;
         let total = 0;
         do {
-          const params = new URLSearchParams({ date: selectedDate, chart: selectedChart, hour: String(hour), limit: String(pageSize), offset: String(offset) });
+          const params = new URLSearchParams({ date: selectedDate, chart: selectedChart, hour: String(selectedHour), minute: String(selectedMinute), limit: String(pageSize), offset: String(offset) });
           const response = await fetch(`/api/history?${params}`, { signal: controller.signal });
           const payload = await response.json();
           if (!response.ok) throw new Error(payload.detail || "Could not load these saved charts.");
@@ -506,7 +579,8 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
           .map((snapshot) => ({ ...snapshot, items: snapshot.items.filter(isSelectedRelease) }))
           .filter((snapshot) => snapshot.items.length > 0);
         renderResults();
-        status.textContent = `${resultItems.length.toLocaleString()} selected chart entries across ${resultSnapshots.length} storefronts.`;
+        results.scrollIntoView({ behavior: "smooth", block: "start" });
+        status.textContent = `${resultItems.length.toLocaleString()} selected chart entries across ${resultSnapshots.length} storefronts from ${formatSnapshotTime(snapshotTime)} UTC.`;
       } catch (error) {
         if (error.name === "AbortError") return;
         status.className = "status error";
