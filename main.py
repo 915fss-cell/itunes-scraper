@@ -16,7 +16,14 @@ from starlette.concurrency import run_in_threadpool
 
 from countrydata import REGIONS
 from history_dashboard import HISTORY_PAGE_HTML
-from history_store import HistoryStorageError, close_history_pool, list_history_calendar, list_history_snapshots, save_chart_snapshots
+from history_store import (
+    HistoryStorageError,
+    close_history_pool,
+    list_history_calendar,
+    list_history_snapshots,
+    list_previous_chart_ranks,
+    save_chart_snapshots,
+)
 from worldwide_dashboard import WORLDWIDE_DASHBOARD_HTML
 
 CHARTS = {
@@ -459,7 +466,13 @@ async def trigger_full_scan() -> dict[str, object]:
     async with _manual_scan_lock:
         now = time.monotonic()
         elapsed = now - _last_manual_scan_at
-        if elapsed < MANUAL_SCAN_COOLDOWN_SECONDS:
+        cache_available = True
+        for chart in CHARTS:
+            with _worldwide_cache_locks[chart]:
+                if chart not in _worldwide_cache:
+                    cache_available = False
+                    break
+        if cache_available and elapsed < MANUAL_SCAN_COOLDOWN_SECONDS:
             retry_after = max(1, int(MANUAL_SCAN_COOLDOWN_SECONDS - elapsed))
             raise HTTPException(
                 status_code=429,
@@ -479,7 +492,7 @@ async def trigger_full_scan() -> dict[str, object]:
 
 
 @app.get("/api/worldwide-chart/cached")
-def get_cached_worldwide_chart(
+async def get_cached_worldwide_chart(
     chart: Literal["songs", "albums", "videos"] = "songs",
     terms: str = Query(default="", max_length=500),
 ) -> dict[str, object]:
@@ -511,6 +524,17 @@ def get_cached_worldwide_chart(
         item for item in all_items
         if selected_item_matches(item) and (not search_terms or item_matches_search(item))
     ]
+    try:
+        previous_ranks, regions_with_previous = await list_previous_chart_ranks(chart)
+    except HistoryStorageError as error:
+        logger.exception("Unable to read previous chart ranks")
+        raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
+
+    for item in matching_items:
+        region_code = str(item.get("regionCode") or "")
+        item["previousRank"] = previous_ranks.get(region_code, {}).get(str(item.get("itemId") or ""))
+        item["hasPreviousSnapshot"] = region_code in regions_with_previous
+
     return {
         "chart": chart,
         "items": matching_items,

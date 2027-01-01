@@ -187,6 +187,41 @@ async def list_history_calendar(year: int | None, month: int | None) -> dict[str
     }
 
 
+async def list_previous_chart_ranks(chart_type: str) -> tuple[dict[str, dict[str, int]], set[str]]:
+    pool = await get_pool()
+    try:
+        async with pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                WITH ranked_snapshots AS (
+                    SELECT id, region_code,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY region_code
+                               ORDER BY snapshot_date DESC, fetched_at DESC, id DESC
+                           ) AS snapshot_order
+                    FROM itunes_chart_snapshots
+                    WHERE chart_type = $1
+                )
+                SELECT snapshots.region_code, items.item_id, items.rank
+                FROM ranked_snapshots AS snapshots
+                LEFT JOIN itunes_chart_snapshot_items AS items ON items.snapshot_id = snapshots.id
+                WHERE snapshots.snapshot_order = 2
+                """,
+                chart_type,
+            )
+    except Exception as error:
+        raise HistoryStorageError("Could not read previous chart ranks.") from error
+
+    ranks: dict[str, dict[str, int]] = {}
+    regions_with_previous: set[str] = set()
+    for row in rows:
+        region_code = row["region_code"]
+        regions_with_previous.add(region_code)
+        if row["item_id"] is not None:
+            ranks.setdefault(region_code, {})[row["item_id"]] = row["rank"]
+    return ranks, regions_with_previous
+
+
 async def list_history_snapshots(
     region_code: str | None,
     chart_type: str | None,
@@ -218,7 +253,7 @@ async def list_history_snapshots(
                     SELECT id, region_code, region_name, chart_type, snapshot_date, snapshot_hour, fetched_at, item_count
                     FROM itunes_chart_snapshots
                     WHERE {where}
-                    ORDER BY snapshot_date DESC, fetched_at DESC, region_name ASC, chart_type ASC
+                    ORDER BY snapshot_date DESC, fetched_at DESC, region_name ASC, chart_type ASC, id DESC
                     LIMIT $5 OFFSET $6
                 )
                 SELECT
@@ -232,12 +267,27 @@ async def list_history_snapshots(
                     s.item_count,
                     i.item_id,
                     i.rank,
+                    previous_snapshot.id AS previous_snapshot_id,
+                    previous_item.rank AS previous_rank,
                     i.title,
                     i.artist,
                     i.image_url,
                     i.store_url
                 FROM selected_snapshots AS s
+                LEFT JOIN LATERAL (
+                    SELECT previous.id
+                    FROM itunes_chart_snapshots AS previous
+                    WHERE previous.region_code = s.region_code
+                      AND previous.chart_type = s.chart_type
+                      AND (previous.snapshot_date, previous.fetched_at, previous.id)
+                          < (s.snapshot_date, s.fetched_at, s.id)
+                    ORDER BY previous.snapshot_date DESC, previous.fetched_at DESC, previous.id DESC
+                    LIMIT 1
+                ) AS previous_snapshot ON TRUE
                 LEFT JOIN itunes_chart_snapshot_items AS i ON i.snapshot_id = s.id
+                LEFT JOIN itunes_chart_snapshot_items AS previous_item
+                    ON previous_item.snapshot_id = previous_snapshot.id
+                    AND previous_item.item_id = i.item_id
                 ORDER BY s.snapshot_date DESC, s.fetched_at DESC, s.region_name ASC, s.chart_type ASC, i.rank ASC
                 """,
                 region_code,
@@ -264,6 +314,7 @@ async def list_history_snapshots(
                 "hour": row["snapshot_hour"],
                 "fetchedAt": row["fetched_at"].isoformat(),
                 "itemCount": row["item_count"],
+                "hasPreviousSnapshot": row["previous_snapshot_id"] is not None,
                 "items": [],
             }
             snapshots_by_id[snapshot_id] = snapshot
@@ -273,6 +324,7 @@ async def list_history_snapshots(
                 {
                     "itemId": row["item_id"],
                     "rank": row["rank"],
+                    "previousRank": row["previous_rank"],
                     "title": row["title"],
                     "artist": row["artist"],
                     "image": row["image_url"],

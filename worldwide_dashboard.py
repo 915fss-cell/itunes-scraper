@@ -62,6 +62,8 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     .card-table td { padding: .68rem .95rem; border-top: 1px solid rgba(117, 131, 154, .2); color: var(--ink); font-size: .86rem; line-height: 1.35; }
     .card-table td:first-child { width: 4.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
     .card-table td:last-child { width: 3rem; text-align: right; }
+    .movement { color: var(--accent); font-size: .78rem; font-weight: 700; white-space: nowrap; }
+    .movement.neutral { color: var(--muted); font-weight: 550; }
     .region-cell { color: var(--ink); }
     .track-cell { min-width: 0; }
     .track-name { display: block; overflow: hidden; color: var(--ink); font-weight: 650; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
@@ -117,7 +119,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     <section class="controls" aria-label="Chart display controls">
       <div class="scan-controls" id="scan-controls">
         <button class="scan-button" id="scan-all" type="button">Scan all charts</button>
-        <span class="scan-hint">Capture songs, albums, and music videos across all storefronts for History.</span>
+        <span class="scan-hint">Capture all charts for History. Movement shows rank change since the previous saved update.</span>
       </div>
       <label class="search-wrap" for="targets">
         <span class="search-label">Artists and releases</span>
@@ -188,6 +190,28 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       parent.append(link);
     }
 
+    function addMovement(cell, item) {
+      const movement = document.createElement("span");
+      movement.className = "movement";
+      if (!item.hasPreviousSnapshot) {
+        movement.classList.add("neutral");
+        movement.textContent = "—";
+        movement.title = "No earlier saved update";
+      } else if (item.previousRank === null || item.previousRank === undefined) {
+        movement.textContent = "NEW";
+        movement.title = "New to the chart since the previous saved update";
+      } else {
+        const change = item.previousRank - item.rank;
+        movement.classList.toggle("neutral", change === 0);
+        movement.textContent = change > 0 ? `↑ ${change}` : change < 0 ? `↓ ${Math.abs(change)}` : "—";
+        movement.title = change === 0
+          ? `Unchanged at #${item.rank}`
+          : `${change > 0 ? "Up" : "Down"} ${Math.abs(change)} places, from #${item.previousRank} to #${item.rank}`;
+      }
+      movement.setAttribute("aria-label", movement.title);
+      cell.append(movement);
+    }
+
     function groupReleases(items) {
       const releases = new Map();
       for (const item of items) {
@@ -226,12 +250,15 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         card.append(heading);
         const table = document.createElement("table");
         table.className = "card-table";
-        table.innerHTML = "<thead><tr><th scope=\"col\">Rank</th><th scope=\"col\">Country</th><th scope=\"col\"><span class=\"sr-only\">Apple Music link</span></th></tr></thead>";
+        table.innerHTML = "<thead><tr><th scope=\"col\">Rank</th><th scope=\"col\">Movement</th><th scope=\"col\">Country</th><th scope=\"col\"><span class=\"sr-only\">Apple Music link</span></th></tr></thead>";
         const body = document.createElement("tbody");
         release.regions.sort((a, b) => a.region.localeCompare(b.region));
         for (const item of release.regions) {
           const row = document.createElement("tr");
           appendText(row, "td", "", `#${item.rank}`);
+          const movement = document.createElement("td");
+          addMovement(movement, item);
+          row.append(movement);
           appendText(row, "td", "region-cell", item.region);
           const action = document.createElement("td");
           makeLink(action, item, "↗");
@@ -278,12 +305,15 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         card.append(heading);
         const table = document.createElement("table");
         table.className = "card-table";
-        table.innerHTML = "<thead><tr><th scope=\"col\">Rank</th><th scope=\"col\">Release</th><th scope=\"col\"><span class=\"sr-only\">Apple Music link</span></th></tr></thead>";
+        table.innerHTML = "<thead><tr><th scope=\"col\">Rank</th><th scope=\"col\">Movement</th><th scope=\"col\">Release</th><th scope=\"col\"><span class=\"sr-only\">Apple Music link</span></th></tr></thead>";
         const body = document.createElement("tbody");
         region.items.sort((a, b) => a.rank - b.rank);
         for (const item of region.items) {
           const row = document.createElement("tr");
           appendText(row, "td", "", `#${item.rank}`);
+          const movement = document.createElement("td");
+          addMovement(movement, item);
+          row.append(movement);
           const track = document.createElement("td");
           track.className = "track-cell";
           const title = document.createElement("span");
@@ -322,12 +352,6 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       requestController?.abort();
       requestController = new AbortController();
       const currentController = requestController;
-      if (isLiveFilter && !hasScanned) {
-        status.className = "status";
-        status.textContent = "Charts are idle. Select Scan all charts to capture all chart types and storefronts.";
-        results.replaceChildren();
-        return;
-      }
       const params = new URLSearchParams({ chart: activeChart, terms: isLiveFilter ? targetInput.value : "" });
       status.className = "status";
       status.textContent = "Refreshing current charts across Apple storefronts…";
@@ -350,6 +374,13 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       } catch (error) {
         if (error.name === "AbortError") return;
         latestPayload = null;
+        if (isLiveFilter && error.message === "No chart scan is available yet. Select Scan all charts first.") {
+          hasScanned = false;
+          status.className = "status";
+          status.textContent = "No cached scan is available yet. Select Scan all charts to capture all chart types and storefronts.";
+          countLabel.textContent = "Ready to scan";
+          return;
+        }
         status.className = "status error";
         status.textContent = error.message || "Could not reach Apple’s chart feeds. Please try again.";
         const retry = document.createElement("button");
@@ -369,7 +400,17 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       try {
         const response = await fetch("/api/scan", { method: "POST" });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.detail || "Could not scan all charts.");
+        if (!response.ok) {
+          if (response.status === 429) {
+            hasScanned = true;
+            await loadChart();
+            if (latestPayload) {
+              status.textContent = `A full scan ran recently. Showing its cached results; you can scan again in about ${payload.detail.match(/about (\d+) seconds/)?.[1] || "a few"} seconds.`;
+              return;
+            }
+          }
+          throw new Error(payload.detail || "Could not scan all charts.");
+        }
         hasScanned = true;
         countLabel.textContent = `Saved ${payload.chartTypes} chart types · ${payload.regionsSaved} storefronts`;
         await loadChart();
@@ -407,11 +448,10 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     });
 
     if (isLiveFilter) {
-      status.textContent = "Charts are idle until you select Scan all charts.";
-      countLabel.textContent = "Ready to scan";
-    } else {
-      loadChart();
+      hasScanned = true;
+      countLabel.textContent = "Checking for saved scan…";
     }
+    loadChart();
   </script>
 </body>
 </html>"""
