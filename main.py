@@ -94,6 +94,9 @@ def classic_charts() -> str:
     .tab[aria-selected="true"] { color: var(--accent); background-image: var(--itunes-gradient); background-position: bottom left; background-size: 100% 2px; background-repeat: no-repeat; }
     .tab:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
     .status { min-height: 2.5rem; padding-top: 1rem; color: var(--muted); font-size: .9rem; }
+    .scan-button { margin-top: 1.25rem; padding: .8rem 1.1rem; border: 0; border-radius: .7rem; background: var(--accent); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+    .scan-button:hover:not(:disabled) { filter: brightness(.94); }
+    .scan-button:disabled { opacity: .62; cursor: wait; }
     .chart-list { display: grid; gap: .75rem; }
     .chart-item { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 1rem; align-items: center; padding: 1rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); box-shadow: 0 2px 8px rgba(29, 41, 66, .04); }
     .artwork { width: 76px; height: 76px; border-radius: .7rem; object-fit: cover; background: var(--canvas); }
@@ -148,7 +151,8 @@ def classic_charts() -> str:
         <button class="tab" role="tab" aria-selected="false" data-chart="albums">Top albums</button>
         <button class="tab" role="tab" aria-selected="false" data-chart="videos">Top music videos</button>
       </div>
-      <p class="status" id="status" role="status" aria-live="polite">Loading charts…</p>
+      <button class="scan-button" id="scan-chart" type="button">Scan charts</button>
+      <p class="status" id="status" role="status" aria-live="polite">Choose a storefront and chart, then click Scan charts.</p>
       <section class="chart-list" id="chart-list" aria-label="Chart entries"></section>
     </main>
   </div>
@@ -157,6 +161,7 @@ def classic_charts() -> str:
     const regionName = document.querySelector("#region-name");
     const chartList = document.querySelector("#chart-list");
     const status = document.querySelector("#status");
+    const scanButton = document.querySelector("#scan-chart");
     let activeChart = "songs";
 
     function addText(parent, tag, className, text) {
@@ -208,8 +213,12 @@ def classic_charts() -> str:
       const region = regionSelect.value;
       regionName.textContent = regionSelect.options[regionSelect.selectedIndex]?.textContent || "selected region";
       status.className = "status";
-      status.textContent = "Loading charts…";
+      status.textContent = "Scanning charts…";
       chartList.replaceChildren();
+      scanButton.disabled = true;
+      scanButton.textContent = "Scanning…";
+      regionSelect.disabled = true;
+      document.querySelectorAll("[data-chart]").forEach((button) => button.disabled = true);
       const query = new URLSearchParams({ region, chart: activeChart, limit: "100" });
       try {
         const response = await fetch(`/api/chart?${query}`);
@@ -221,17 +230,29 @@ def classic_charts() -> str:
       } catch (error) {
         status.className = "status error";
         status.textContent = error.message || "Could not reach Apple’s chart feed. Please try again.";
+      } finally {
+        scanButton.disabled = false;
+        scanButton.textContent = "Scan charts";
+        regionSelect.disabled = false;
+        document.querySelectorAll("[data-chart]").forEach((button) => button.disabled = false);
       }
     }
 
+    function resetChartResults() {
+      chartList.replaceChildren();
+      status.className = "status";
+      status.textContent = "Selection changed. Click Scan charts to fetch the latest chart.";
+    }
+
+    scanButton.addEventListener("click", loadChart);
     document.querySelectorAll("[data-chart]").forEach((button) => {
       button.addEventListener("click", () => {
         activeChart = button.dataset.chart;
         document.querySelectorAll("[data-chart]").forEach((tab) => tab.setAttribute("aria-selected", String(tab === button)));
-        loadChart();
+        resetChartResults();
       });
     });
-    regionSelect.addEventListener("change", loadChart);
+    regionSelect.addEventListener("change", resetChartResults);
 
     fetch("/api/regions")
       .then((response) => response.json())
@@ -243,7 +264,6 @@ def classic_charts() -> str:
           if (name === "United States") option.selected = true;
           regionSelect.append(option);
         }
-        loadChart();
       })
       .catch(() => {
         status.className = "status error";
