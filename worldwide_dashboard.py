@@ -29,6 +29,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     .chart-tab { min-height: 2.9rem; padding: .7rem .95rem; border: 0; border-bottom: 3px solid transparent; background: transparent; color: #75839a; font-size: .98rem; font-weight: 650; cursor: pointer; }
     .chart-tab[aria-selected="true"] { border-bottom-color: #1b64e8; color: #1b64e8; }
     .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 0; }
+    .all-regions .controls { display: none; }
     .search-wrap { display: grid; gap: .35rem; width: min(100%, 520px); }
     .search-label { color: #75839a; font-size: .83rem; font-weight: 650; }
     .search { width: 100%; min-height: 2.7rem; padding: .65rem .85rem; border: 1px solid rgba(117, 131, 154, .4); border-radius: .55rem; background: #fff; color: #16263e; }
@@ -57,7 +58,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     .outbound { color: #1b64e8; font-size: .85rem; text-decoration: none; white-space: nowrap; }
     .empty { grid-column: 1 / -1; padding: 3rem 1.5rem; border: 1px dashed rgba(117, 131, 154, .4); border-radius: 1rem; color: #75839a; text-align: center; line-height: 1.55; }
     .empty strong { display: block; margin-bottom: .35rem; color: #16263e; }
-    .site-nav { display: flex; gap: 1.2rem; margin-top: 2.5rem; }
+    .site-nav { display: flex; gap: 1.2rem; margin-top: 1.25rem; }
     .site-nav a { color: #75839a; font-size: .9rem; text-decoration: none; }
     .site-nav a:hover { color: #1b64e8; }
     @media (max-width: 1000px) { .results { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } }
@@ -82,6 +83,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         <p class="subhead"><span class="live-dot" aria-hidden="true"></span><span id="chart-count">Worldwide chart tracker</span><span id="updated-at"></span></p>
       </div>
     </header>
+    <nav class="site-nav" aria-label="Chart pages"><a href="/" aria-current="page">All regions</a><a href="/live-filter">Live filter</a></nav>
     <nav class="tabs" role="tablist" aria-label="Release chart type">
       <button class="chart-tab" type="button" role="tab" aria-selected="true" data-chart="songs">Top songs</button>
       <button class="chart-tab" type="button" role="tab" aria-selected="false" data-chart="albums">Top albums</button>
@@ -100,7 +102,6 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     </section>
     <p class="status" id="status" role="status" aria-live="polite">Loading Apple charts…</p>
     <section class="results" id="results" aria-label="Chart results"></section>
-    <nav class="site-nav" aria-label="More chart tools"><a href="/live-filter">Single-storefront live filter</a></nav>
   </main>
   <script>
     const results = document.querySelector("#results");
@@ -108,6 +109,18 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     const targetInput = document.querySelector("#targets");
     const countLabel = document.querySelector("#chart-count");
     const updatedLabel = document.querySelector("#updated-at");
+    const isLiveFilter = window.location.pathname === "/live-filter";
+    if (!isLiveFilter) {
+      document.body.classList.add("all-regions");
+      document.title = "All Regions · iTunes Charts";
+      document.querySelector("h1").textContent = "All iTunes Charts";
+      document.querySelector(".site-nav a[href='/']").setAttribute("aria-current", "page");
+    } else {
+      document.title = "Live Filter · iTunes Charts";
+      document.querySelector("h1").textContent = "Live Filter";
+      document.querySelector(".site-nav a[href='/live-filter']").setAttribute("aria-current", "page");
+      document.querySelector(".site-nav a[href='/']").removeAttribute("aria-current");
+    }
     let activeChart = "songs";
     let activeView = "release";
     let latestPayload = null;
@@ -163,7 +176,10 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     function renderReleaseView(items) {
       const releases = groupReleases(items);
       if (!releases.length) return showEmpty();
-      for (const release of releases) {
+      let displayedReleases = 0;
+      const batchSize = 60;
+      const renderNextBatch = () => {
+        for (const release of releases.slice(displayedReleases, displayedReleases + batchSize)) {
         const card = document.createElement("article");
         card.className = "chart-card";
         const heading = document.createElement("header");
@@ -193,7 +209,19 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         table.append(body);
         card.append(table);
         results.append(card);
-      }
+        }
+        displayedReleases = Math.min(displayedReleases + batchSize, releases.length);
+        results.querySelector(".load-more")?.remove();
+        if (displayedReleases < releases.length) {
+          const button = document.createElement("button");
+          button.className = "view-button load-more";
+          button.type = "button";
+          button.textContent = `Show more releases (${displayedReleases} of ${releases.length})`;
+          button.addEventListener("click", renderNextBatch);
+          results.append(button);
+        }
+      };
+      renderNextBatch();
     }
 
     function renderRegionView(items) {
@@ -262,7 +290,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       requestController?.abort();
       requestController = new AbortController();
       const currentController = requestController;
-      const params = new URLSearchParams({ chart: activeChart, terms: targetInput.value });
+      const params = new URLSearchParams({ chart: activeChart, terms: isLiveFilter ? targetInput.value : "" });
       status.className = "status";
       status.textContent = "Refreshing current charts across Apple storefronts…";
       results.replaceChildren();

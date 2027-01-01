@@ -11,7 +11,6 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from countrydata import REGIONS
-from live_filter import LIVE_FILTER_HTML
 from worldwide_dashboard import WORLDWIDE_DASHBOARD_HTML
 
 CHARTS = {
@@ -208,7 +207,7 @@ def classic_charts() -> str:
 
 @app.get("/live-filter", response_class=HTMLResponse)
 def live_filter() -> str:
-    return LIVE_FILTER_HTML
+    return WORLDWIDE_DASHBOARD_HTML
 
 
 @app.get("/api/regions")
@@ -298,7 +297,7 @@ def get_chart(
 @app.get("/api/worldwide-chart")
 def get_worldwide_chart(
     chart: Literal["songs", "albums", "videos"] = "songs",
-    terms: str = Query(default="Felix,Unfair,Olivia Rodrigo,ILLIT", max_length=500),
+    terms: str = Query(default="", max_length=500),
 ) -> dict[str, object]:
     now = time.monotonic()
     with _worldwide_cache_locks[chart]:
@@ -344,7 +343,7 @@ def get_worldwide_chart(
             for term in search_terms
         )
 
-    matching_items = [item for item in all_items if search_terms and item_matches(item)]
+    matching_items = [item for item in all_items if not search_terms or item_matches(item)]
     return {
         "chart": chart,
         "items": matching_items,
