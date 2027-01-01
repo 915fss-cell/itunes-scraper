@@ -58,7 +58,10 @@ LIVE_FILTER_HTML = r"""<!doctype html>
       <label for="region">Country or region</label>
       <select id="region" name="region" aria-label="Country or region"></select>
       <label for="terms">Artists or songs</label>
-      <textarea id="terms" name="terms" placeholder="Taylor Swift, Cruel Summer" aria-describedby="filter-hint"></textarea>
+      <textarea id="terms" name="terms" placeholder="Artist names or song titles" aria-describedby="filter-hint">Felix
+Unfair
+Olivia Rodrigo
+ILLIT</textarea>
       <p class="hint" id="filter-hint">Enter one or more artist names or song titles, separated by commas or new lines. Matching updates as you type.</p>
       <div class="filter-actions">
         <button class="button" id="refresh" type="button">Refresh chart</button>
@@ -72,7 +75,7 @@ LIVE_FILTER_HTML = r"""<!doctype html>
       </nav>
       <p class="eyebrow">Apple · iTunes Store</p>
       <h1>Follow your<br>favorites.</h1>
-      <p class="intro">See where your chosen artists and songs appear in the current <strong id="region-name">United States</strong> Top Songs chart.</p>
+      <p class="intro">See where your chosen artists and songs appear in the current <strong id="region-name">Australia</strong> Top Songs chart.</p>
       <p class="status" id="status" role="status" aria-live="polite">Loading storefronts…</p>
       <section class="chart-list" id="chart-list" aria-label="Matching chart entries"></section>
     </main>
@@ -196,7 +199,7 @@ LIVE_FILTER_HTML = r"""<!doctype html>
           const option = document.createElement("option");
           option.value = code;
           option.textContent = name;
-          if (name === "United States") option.selected = true;
+          if (name === "Australia") option.selected = true;
           regionSelect.append(option);
         }
         loadChart();
