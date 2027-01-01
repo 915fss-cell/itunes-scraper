@@ -65,7 +65,10 @@ def classic_charts() -> str:
     .store-link { display: inline-block; margin-top: .55rem; color: #c3ed45; font-size: .9rem; text-decoration: none; }
     .store-link:hover { color: #f2f5f7; text-decoration: underline; }
     .error { color: #f2f5f7; }
-    .site-nav { display: flex; gap: 1.25rem; margin-bottom: 2rem; }
+    .site-header { border-bottom: 1px solid #2c3944; background: #17232e; }
+    .site-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: min(100% - 2rem, 1440px); min-height: 4.5rem; margin-inline: auto; }
+    .site-brand { color: #f2f5f7; font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; text-decoration: none; white-space: nowrap; }
+    .site-nav { display: flex; align-items: center; gap: 1.25rem; }
     .site-nav a { color: #aab7c1; font-size: .92rem; text-decoration: none; }
     .site-nav a[aria-current="page"] { color: #c3ed45; }
     .site-nav a:hover { color: #f2f5f7; }
@@ -80,6 +83,15 @@ def classic_charts() -> str:
   </style>
 </head>
 <body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="/">iTunes Charts</a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="/" aria-current="page">Charts</a>
+        <a href="/live-filter">Live filter</a>
+      </nav>
+    </div>
+  </header>
   <div class="layout">
     <aside aria-label="Chart filters">
       <p class="eyebrow">Browse storefronts</p>
@@ -88,10 +100,6 @@ def classic_charts() -> str:
       <p class="hint">Charts are provided by Apple’s public iTunes RSS feeds.</p>
     </aside>
     <main>
-      <nav class="site-nav" aria-label="Main navigation">
-        <a href="/" aria-current="page">Charts</a>
-        <a href="/live-filter">Live filter</a>
-      </nav>
       <p class="eyebrow">Worldwide · iTunes Store</p>
       <h1>The charts,<br>everywhere.</h1>
       <p class="intro">Explore what listeners are buying in <strong id="region-name">United States</strong>. Switch storefronts to see how the sound changes around the world.</p>
