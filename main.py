@@ -34,47 +34,60 @@ def classic_charts() -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101923">
+  <meta name="theme-color" content="#f5f7fb">
   <meta name="description" content="Explore live iTunes Store charts from countries and regions around the world.">
   <title>iTunes Charts Worldwide</title>
   <style>
-    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #101923; color: #f2f5f7; }
+    :root {
+      color-scheme: light;
+      --canvas: #f5f7fb;
+      --surface: #fff;
+      --ink: #1d2942;
+      --muted: #718099;
+      --line: #e1e6ef;
+      --accent: #5965f2;
+      --itunes-gradient: linear-gradient(110deg, #ff5d68 0%, #bd50d5 52%, #36b9ef 100%);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--canvas);
+      color: var(--ink);
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: #101923; color: #f2f5f7; }
+    body { margin: 0; min-height: 100vh; background: var(--canvas); color: var(--ink); }
     button, select { font: inherit; }
-    .layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 100vh; }
-    aside { padding: 2rem 1.5rem; background: #17232e; border-right: 1px solid #2c3944; }
-    .eyebrow { color: #c3ed45; font-size: .76rem; font-weight: 750; letter-spacing: .17em; text-transform: uppercase; }
-    label { display: block; margin: 1.5rem 0 .5rem; color: #aab7c1; font-size: .9rem; }
-    select { width: 100%; padding: .8rem; border: 1px solid #46515a; border-radius: .55rem; background: #252a2d; color: #f2f5f7; }
-    .hint { margin-top: 1.5rem; color: #aab7c1; font-size: .9rem; line-height: 1.55; }
-    main { width: min(100%, 1320px); padding: 2.7rem clamp(1.5rem, 5vw, 5rem); }
+    .layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); width: min(100% - 2rem, 1360px); min-height: calc(100vh - 4.5rem); margin-inline: auto; }
+    aside { padding: 2rem 1.5rem; background: var(--surface); border-right: 1px solid var(--line); }
+    .eyebrow { color: var(--accent); font-size: .76rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+    label { display: block; margin: 1.5rem 0 .5rem; color: var(--muted); font-size: .9rem; }
+    select { width: 100%; padding: .8rem; border: 1px solid var(--line); border-radius: .7rem; background: var(--surface); color: var(--ink); }
+    .hint { margin-top: 1.5rem; color: var(--muted); font-size: .9rem; line-height: 1.55; }
+    main { min-width: 0; padding: 2.7rem clamp(1.5rem, 5vw, 5rem); }
     h1 { margin: .5rem 0 1rem; font-size: clamp(2.5rem, 6vw, 4.5rem); font-weight: 780; letter-spacing: -.065em; line-height: 1.02; }
-    .intro { max-width: 650px; color: #aab7c1; font-size: 1.08rem; line-height: 1.55; }
-    .tabs { display: flex; gap: 1.2rem; margin-top: 1.6rem; border-bottom: 1px solid #34414a; }
-    .tab { padding: .7rem 0; border: 0; border-bottom: 2px solid transparent; background: none; color: #f2f5f7; cursor: pointer; }
-    .tab[aria-selected="true"] { border-bottom-color: #c3ed45; color: #c3ed45; }
-    .tab:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid #c3ed45; outline-offset: 3px; }
-    .status { min-height: 2.5rem; padding-top: 1rem; color: #aab7c1; font-size: .9rem; }
-    .chart-list { display: grid; }
-    .chart-item { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 1rem; align-items: center; padding: 1rem 0; border-top: 1px solid #34414a; }
-    .artwork { width: 76px; height: 76px; border-radius: .5rem; object-fit: cover; background: #252a2d; }
-    .rank { margin-right: .5rem; color: #c3ed45; font-variant-numeric: tabular-nums; font-weight: 750; }
-    .title { color: #f2f5f7; font-weight: 650; line-height: 1.4; }
-    .artist { margin-top: .3rem; color: #aab7c1; font-size: .9rem; line-height: 1.5; }
-    .store-link { display: inline-block; margin-top: .55rem; color: #c3ed45; font-size: .9rem; text-decoration: none; }
-    .store-link:hover { color: #f2f5f7; text-decoration: underline; }
-    .error { color: #f2f5f7; }
-    .site-header { border-bottom: 1px solid #2c3944; background: #17232e; }
-    .site-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: min(100% - 2rem, 1440px); min-height: 4.5rem; margin-inline: auto; }
-    .site-brand { color: #f2f5f7; font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; text-decoration: none; white-space: nowrap; }
+    .intro { max-width: 650px; color: var(--muted); font-size: 1.08rem; line-height: 1.55; }
+    .tabs { display: flex; gap: 1.2rem; margin-top: 1.6rem; border-bottom: 1px solid var(--line); }
+    .tab { padding: .7rem 0; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ink); cursor: pointer; }
+    .tab[aria-selected="true"] { color: var(--accent); background-image: var(--itunes-gradient); background-position: bottom left; background-size: 100% 2px; background-repeat: no-repeat; }
+    .tab:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .status { min-height: 2.5rem; padding-top: 1rem; color: var(--muted); font-size: .9rem; }
+    .chart-list { display: grid; gap: .75rem; }
+    .chart-item { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 1rem; align-items: center; padding: 1rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); box-shadow: 0 2px 8px rgba(29, 41, 66, .04); }
+    .artwork { width: 76px; height: 76px; border-radius: .7rem; object-fit: cover; background: var(--canvas); }
+    .rank { margin-right: .5rem; color: var(--accent); font-variant-numeric: tabular-nums; font-weight: 750; }
+    .title { color: var(--ink); font-weight: 650; line-height: 1.4; }
+    .artist { margin-top: .3rem; color: var(--muted); font-size: .9rem; line-height: 1.5; }
+    .store-link { display: inline-block; margin-top: .55rem; color: var(--accent); font-size: .9rem; text-decoration: none; }
+    .store-link:hover { color: var(--ink); text-decoration: underline; }
+    .error { color: var(--ink); }
+    .site-header { border-bottom: 1px solid var(--line); background: var(--surface); }
+    .site-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: min(100% - 2rem, 1360px); min-height: 4.5rem; margin-inline: auto; }
+    .site-brand { display: inline-flex; align-items: center; gap: .65rem; color: var(--ink); font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; text-decoration: none; white-space: nowrap; }
+    .site-brand img { width: 2.25rem; height: 2.25rem; border-radius: 50%; object-fit: cover; }
     .site-nav { display: flex; align-items: center; gap: 1.25rem; }
-    .site-nav a { color: #aab7c1; font-size: .92rem; text-decoration: none; }
-    .site-nav a[aria-current="page"] { color: #c3ed45; }
-    .site-nav a:hover { color: #f2f5f7; }
+    .site-nav a { color: var(--muted); font-size: .92rem; text-decoration: none; }
+    .site-nav a[aria-current="page"] { color: var(--accent); }
+    .site-nav a:hover { color: var(--ink); }
     @media (max-width: 700px) {
-      .layout { grid-template-columns: 1fr; }
-      aside { padding: 1.25rem 1.25rem 1.5rem; border-right: 0; border-bottom: 1px solid #2c3944; }
+      .layout { grid-template-columns: 1fr; width: 100%; }
+      aside { padding: 1.25rem 1.25rem 1.5rem; border-right: 0; border-bottom: 1px solid var(--line); }
       label { margin-top: 1rem; }
       .hint { margin-top: .8rem; }
       main { padding: 1.75rem 1.25rem; }
@@ -85,7 +98,7 @@ def classic_charts() -> str:
 <body>
   <header class="site-header">
     <div class="site-header-inner">
-      <a class="site-brand" href="/">iTunes Charts</a>
+      <a class="site-brand" href="/"><img src="https://hebbkx1anhila5yf.public.blob.vercel-storage.com/2b2a4e79ffe23cdf4f460f9dcbd3028c-nNwAAg3qNQP7UbugAUc1HlQSugtClS.jpg" alt="" aria-hidden="true">iTunes Charts</a>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/" aria-current="page">Charts</a>
         <a href="/live-filter">Live filter</a>
