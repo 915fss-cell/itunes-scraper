@@ -24,7 +24,7 @@ app = FastAPI(title="iTunes Charts Worldwide")
 
 @app.get("/", response_class=HTMLResponse)
 def home() -> str:
-    return WORLDWIDE_DASHBOARD_HTML
+    return classic_charts()
 
 
 @app.get("/classic-charts", response_class=HTMLResponse)
