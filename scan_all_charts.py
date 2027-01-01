@@ -12,7 +12,10 @@ async def main() -> None:
             "for {chartTypes} chart types; {failedFeeds} storefront feeds were unavailable.".format(**result)
         )
         if result["failedFeeds"]:
-            raise SystemExit("The scan completed with missing storefront feeds.")
+            print(
+                "Warning: the scan completed with partial storefront coverage; "
+                "unavailable feeds were skipped."
+            )
     finally:
         await close_history_pool()
 
