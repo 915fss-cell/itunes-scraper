@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from countrydata import REGIONS
+from live_filter import LIVE_FILTER_HTML
 
 CHARTS = {
     "songs": "topsongs",
@@ -54,6 +55,10 @@ def home() -> str:
     .store-link { display: inline-block; margin-top: .55rem; color: #c3ed45; font-size: .9rem; text-decoration: none; }
     .store-link:hover { color: #f2f5f7; text-decoration: underline; }
     .error { color: #f2f5f7; }
+    .site-nav { display: flex; gap: 1.25rem; margin-bottom: 2rem; }
+    .site-nav a { color: #aab7c1; font-size: .92rem; text-decoration: none; }
+    .site-nav a[aria-current="page"] { color: #c3ed45; }
+    .site-nav a:hover { color: #f2f5f7; }
     @media (max-width: 700px) {
       .layout { grid-template-columns: 1fr; }
       aside { padding: 1.25rem 1.25rem 1.5rem; border-right: 0; border-bottom: 1px solid #2c3944; }
@@ -73,6 +78,10 @@ def home() -> str:
       <p class="hint">Charts are provided by Apple’s public iTunes RSS feeds.</p>
     </aside>
     <main>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="/" aria-current="page">Charts</a>
+        <a href="/live-filter">Live filter</a>
+      </nav>
       <p class="eyebrow">Worldwide · iTunes Store</p>
       <h1>The charts,<br>everywhere.</h1>
       <p class="intro">Explore what listeners are buying in <strong id="region-name">United States</strong>. Switch storefronts to see how the sound changes around the world.</p>
@@ -184,6 +193,11 @@ def home() -> str:
   </script>
 </body>
 </html>"""
+
+
+@app.get("/live-filter", response_class=HTMLResponse)
+def live_filter() -> str:
+    return LIVE_FILTER_HTML
 
 
 @app.get("/api/regions")
