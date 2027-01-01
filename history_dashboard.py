@@ -89,6 +89,8 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
     .card-table td { padding: .62rem .8rem; border-top: 1px solid var(--line); color: var(--ink); font-size: .83rem; line-height: 1.4; }
     .card-table td:first-child { width: 3.8rem; font-weight: 700; font-variant-numeric: tabular-nums; }
     .card-table td:last-child { width: 2.7rem; text-align: right; }
+    .movement { color: var(--accent); font-size: .76rem; font-weight: 700; white-space: nowrap; }
+    .movement.neutral { color: var(--muted); font-weight: 550; }
     .track-cell { min-width: 0; }
     .track-name { display: block; overflow: hidden; color: var(--ink); font-weight: 650; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
     .track-artist { display: block; overflow: hidden; margin-top: .12rem; color: var(--muted); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
@@ -123,7 +125,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
   <main>
     <p class="eyebrow">Snapshots from across storefronts</p>
     <h1>Chart history</h1>
-    <p class="intro">Choose a highlighted day, pick one of the three charts, then scrub to an hour to see the saved worldwide rankings. Snapshots are grouped by UTC hour.</p>
+    <p class="intro">Choose a highlighted day, chart, and hour to browse saved worldwide rankings. Movement compares each release with its previous saved update for that storefront; snapshots are grouped by UTC hour.</p>
 
     <section class="calendar-panel" aria-labelledby="month-title">
       <div class="calendar-heading">
@@ -286,6 +288,28 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       status.textContent = `${availableHours.length} saved ${availableHours.length === 1 ? "hour" : "hours"} for ${chartLabels[chart]}.`;
     }
 
+    function addMovement(parent, item, hasPreviousSnapshot = item.hasPreviousSnapshot) {
+      const movement = document.createElement("span");
+      movement.className = "movement";
+      if (!hasPreviousSnapshot) {
+        movement.classList.add("neutral");
+        movement.textContent = "—";
+        movement.title = "No earlier saved update";
+      } else if (item.previousRank === null || item.previousRank === undefined) {
+        movement.textContent = "NEW";
+        movement.title = "New to the chart since the previous saved update";
+      } else {
+        const change = item.previousRank - item.rank;
+        movement.classList.toggle("neutral", change === 0);
+        movement.textContent = change > 0 ? `↑ ${change}` : change < 0 ? `↓ ${Math.abs(change)}` : "—";
+        movement.title = change === 0
+          ? `Unchanged at #${item.rank}`
+          : `${change > 0 ? "Up" : "Down"} ${Math.abs(change)} places, from #${item.previousRank} to #${item.rank}`;
+      }
+      movement.setAttribute("aria-label", movement.title);
+      parent.append(movement);
+    }
+
     function safeHttpsUrl(value) {
       if (typeof value !== "string") return "";
       try {
@@ -353,10 +377,13 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
           image.loading = "lazy";
           card.querySelector(".card-heading").prepend(image);
         }
-        const { table, body } = makeTable(["Rank", "Country", ""]);
+        const { table, body } = makeTable(["Rank", "Movement", "Country", ""]);
         for (const item of release.regions) {
           const row = document.createElement("tr");
           addText(row, "td", "", `#${item.rank}`);
+          const movement = document.createElement("td");
+          addMovement(movement, item);
+          row.append(movement);
           addText(row, "td", "", item.region);
           const action = document.createElement("td");
           addOutboundLink(action, item);
@@ -373,10 +400,13 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       const snapshots = [...resultSnapshots].sort((a, b) => a.region.localeCompare(b.region));
       for (const snapshot of snapshots) {
         const card = makeCard(snapshot.region, "Apple storefront", `${snapshot.items.length} releases`);
-        const { table, body } = makeTable(["Rank", "Release", ""]);
+        const { table, body } = makeTable(["Rank", "Movement", "Release", ""]);
         for (const item of snapshot.items) {
           const row = document.createElement("tr");
           addText(row, "td", "", `#${item.rank}`);
+          const movement = document.createElement("td");
+          addMovement(movement, item, snapshot.hasPreviousSnapshot);
+          row.append(movement);
           const releaseCell = document.createElement("td");
           releaseCell.className = "track-cell";
           addText(releaseCell, "span", "track-name", item.title);
@@ -457,7 +487,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
           resultSnapshots.push(...payload.snapshots);
           for (const snapshot of payload.snapshots) {
             for (const item of snapshot.items) {
-              resultItems.push({ ...item, region: snapshot.region, regionCode: snapshot.regionCode });
+              resultItems.push({ ...item, region: snapshot.region, regionCode: snapshot.regionCode, hasPreviousSnapshot: snapshot.hasPreviousSnapshot });
             }
           }
           offset += payload.snapshots.length;
