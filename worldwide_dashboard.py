@@ -58,8 +58,12 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     .outbound { color: #1b64e8; font-size: .85rem; text-decoration: none; white-space: nowrap; }
     .empty { grid-column: 1 / -1; padding: 3rem 1.5rem; border: 1px dashed rgba(117, 131, 154, .4); border-radius: 1rem; color: #75839a; text-align: center; line-height: 1.55; }
     .empty strong { display: block; margin-bottom: .35rem; color: #16263e; }
-    .site-nav { display: flex; gap: 1.2rem; margin-top: 1.25rem; }
+    .site-header { border-bottom: 1px solid rgba(117, 131, 154, .25); background: #fff; }
+    .site-header-inner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; width: min(100% - 2rem, 1360px); min-height: 4.5rem; margin-inline: auto; }
+    .site-brand { color: #16263e; font-size: 1.05rem; font-weight: 750; letter-spacing: -.02em; text-decoration: none; white-space: nowrap; }
+    .site-nav { display: flex; align-items: center; gap: 1.25rem; }
     .site-nav a { color: #75839a; font-size: .9rem; text-decoration: none; }
+    .site-nav a[aria-current="page"] { color: #1b64e8; }
     .site-nav a:hover { color: #1b64e8; }
     @media (max-width: 1000px) { .results { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; } }
     @media (max-width: 650px) {
@@ -76,6 +80,15 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
   </style>
 </head>
 <body>
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="site-brand" href="/">iTunes Charts</a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="/">Charts</a>
+        <a href="/live-filter">Live filter</a>
+      </nav>
+    </div>
+  </header>
   <main class="shell">
     <header class="topbar">
       <div>
@@ -83,7 +96,6 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         <p class="subhead"><span class="live-dot" aria-hidden="true"></span><span id="chart-count">Worldwide chart tracker</span><span id="updated-at"></span></p>
       </div>
     </header>
-    <nav class="site-nav" aria-label="Chart pages"><a href="/" aria-current="page">All regions</a><a href="/live-filter">Live filter</a></nav>
     <nav class="tabs" role="tablist" aria-label="Release chart type">
       <button class="chart-tab" type="button" role="tab" aria-selected="true" data-chart="songs">Top songs</button>
       <button class="chart-tab" type="button" role="tab" aria-selected="false" data-chart="albums">Top albums</button>
@@ -115,6 +127,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       document.title = "All Regions · iTunes Charts";
       document.querySelector("h1").textContent = "All iTunes Charts";
       document.querySelector(".site-nav a[href='/']").setAttribute("aria-current", "page");
+      document.querySelector(".site-nav a[href='/']").textContent = "Charts";
     } else {
       document.title = "Live Filter · iTunes Charts";
       document.querySelector("h1").textContent = "Live Filter";
