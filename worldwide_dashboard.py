@@ -37,6 +37,10 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     .chart-tab[aria-selected="true"] { border-bottom-color: transparent; background-image: var(--itunes-gradient); background-position: bottom left; background-size: 100% 3px; background-repeat: no-repeat; color: var(--accent); }
     .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 0; }
     .all-regions .controls { display: none; }
+    .scan-controls { display: flex; align-items: center; gap: .75rem; width: 100%; }
+    .scan-button { min-height: 2.7rem; padding: .6rem 1rem; border: 0; border-radius: .55rem; background: var(--accent); color: white; font-weight: 700; cursor: pointer; }
+    .scan-button:disabled { cursor: wait; opacity: .7; }
+    .scan-hint { color: var(--muted); font-size: .84rem; line-height: 1.4; }
     .search-wrap { display: grid; gap: .35rem; width: min(100%, 520px); }
     .search-label { color: var(--muted); font-size: .83rem; font-weight: 650; }
     .search { width: 100%; min-height: 2.7rem; padding: .65rem .85rem; border: 1px solid rgba(117, 131, 154, .4); border-radius: .55rem; background: var(--surface); color: var(--ink); }
@@ -111,6 +115,10 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       <button class="chart-tab" type="button" role="tab" aria-selected="false" data-chart="videos">Top music videos</button>
     </nav>
     <section class="controls" aria-label="Chart display controls">
+      <div class="scan-controls" id="scan-controls">
+        <button class="scan-button" id="scan-all" type="button">Scan all charts</button>
+        <span class="scan-hint">Capture songs, albums, and music videos across all storefronts for History.</span>
+      </div>
       <label class="search-wrap" for="targets">
         <span class="search-label">Artists and releases</span>
         <input class="search" id="targets" name="targets" value="Felix, Unfair, Olivia Rodrigo, ILLIT" autocomplete="off" spellcheck="false" aria-describedby="target-hint">
@@ -130,7 +138,9 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     const targetInput = document.querySelector("#targets");
     const countLabel = document.querySelector("#chart-count");
     const updatedLabel = document.querySelector("#updated-at");
+    const scanButton = document.querySelector("#scan-all");
     const isLiveFilter = window.location.pathname === "/live-filter";
+    let hasScanned = false;
     if (!isLiveFilter) {
       document.body.classList.add("all-regions");
       document.title = "All Regions · iTunes Charts";
@@ -312,12 +322,19 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       requestController?.abort();
       requestController = new AbortController();
       const currentController = requestController;
+      if (isLiveFilter && !hasScanned) {
+        status.className = "status";
+        status.textContent = "Charts are idle. Select Scan all charts to capture all chart types and storefronts.";
+        results.replaceChildren();
+        return;
+      }
       const params = new URLSearchParams({ chart: activeChart, terms: isLiveFilter ? targetInput.value : "" });
       status.className = "status";
       status.textContent = "Refreshing current charts across Apple storefronts…";
       results.replaceChildren();
       try {
-        const response = await fetch(`/api/worldwide-chart?${params}`, { signal: currentController.signal });
+        const endpoint = isLiveFilter ? "/api/worldwide-chart/cached" : "/api/worldwide-chart";
+        const response = await fetch(`${endpoint}?${params}`, { signal: currentController.signal });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || "Could not load chart results.");
         if (currentController !== requestController) return;
@@ -344,6 +361,32 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       }
     }
 
+    scanButton.addEventListener("click", async () => {
+      scanButton.disabled = true;
+      scanButton.textContent = "Scanning all charts…";
+      status.className = "status";
+      status.textContent = "Fetching songs, albums, and music videos across Apple storefronts. This can take a little while.";
+      try {
+        const response = await fetch("/api/scan", { method: "POST" });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.detail || "Could not scan all charts.");
+        hasScanned = true;
+        countLabel.textContent = `Saved ${payload.chartTypes} chart types · ${payload.regionsSaved} storefronts`;
+        await loadChart();
+        if (payload.failedFeeds) {
+          status.textContent += ` Full scan note: ${payload.failedFeeds} storefront feeds were unavailable.`;
+        } else {
+          status.textContent += ` Full scan saved ${payload.itemsSaved.toLocaleString()} chart entries across all chart types.`;
+        }
+      } catch (error) {
+        status.className = "status error";
+        status.textContent = error.message || "Could not complete the chart scan. Please try again.";
+      } finally {
+        scanButton.disabled = false;
+        scanButton.textContent = "Scan all charts";
+      }
+    });
+
     document.querySelectorAll("[data-chart]").forEach((button) => {
       button.addEventListener("click", () => {
         activeChart = button.dataset.chart;
@@ -363,7 +406,12 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       searchTimer = setTimeout(loadChart, 300);
     });
 
-    loadChart();
+    if (isLiveFilter) {
+      status.textContent = "Charts are idle until you select Scan all charts.";
+      countLabel.textContent = "Ready to scan";
+    } else {
+      loadChart();
+    }
   </script>
 </body>
 </html>"""

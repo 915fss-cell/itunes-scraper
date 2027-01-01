@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from countrydata import REGIONS
 from history_dashboard import HISTORY_PAGE_HTML
-from history_store import HistoryStorageError, close_history_pool, list_history_snapshots, save_chart_snapshots
+from history_store import HistoryStorageError, close_history_pool, list_history_calendar, list_history_snapshots, save_chart_snapshots
 from worldwide_dashboard import WORLDWIDE_DASHBOARD_HTML
 
 CHARTS = {
@@ -261,18 +261,33 @@ def get_regions() -> dict[str, dict[str, str]]:
     return {"regions": REGIONS}
 
 
+@app.get("/api/history/calendar")
+async def get_history_calendar(
+    year: int | None = Query(default=None, ge=2000, le=9998),
+    month: int | None = Query(default=None, ge=1, le=12),
+) -> dict[str, object]:
+    if (year is None) != (month is None):
+        raise HTTPException(status_code=422, detail="Choose both a year and month.")
+    try:
+        return await list_history_calendar(year, month)
+    except HistoryStorageError as error:
+        logger.exception("Unable to load chart history calendar")
+        raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
+
+
 @app.get("/api/history")
 async def get_history(
     region: str | None = Query(default=None, pattern="^[a-z]{2}$"),
     chart: Literal["songs", "albums", "videos"] | None = None,
     snapshot_date: date | None = Query(default=None, alias="date"),
+    hour: int | None = Query(default=None, ge=0, le=23),
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0, le=1_000_000),
 ) -> dict[str, object]:
     if region is not None and region not in REGION_NAMES_BY_CODE:
         raise HTTPException(status_code=422, detail="Choose a supported country or region.")
     try:
-        snapshots, total = await list_history_snapshots(region, chart, snapshot_date, limit, offset)
+        snapshots, total = await list_history_snapshots(region, chart, snapshot_date, hour, limit, offset)
     except HistoryStorageError as error:
         logger.exception("Unable to load chart history")
         raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
@@ -283,6 +298,9 @@ WORLDWIDE_CACHE_SECONDS = 300
 _worldwide_cache: dict[str, tuple[float, list[dict[str, object]], int, int, str, bool]] = {}
 _worldwide_cache_locks = {chart: Lock() for chart in CHARTS}
 _worldwide_fetch_locks = {chart: asyncio.Lock() for chart in CHARTS}
+_manual_scan_lock = asyncio.Lock()
+_last_manual_scan_at = 0.0
+MANUAL_SCAN_COOLDOWN_SECONDS = 600
 
 
 def _fetch_chart_items(region: str, chart: str, limit: int = 100) -> list[dict[str, object]]:
@@ -392,6 +410,106 @@ def _fetch_worldwide_chart(
             all_items.extend(region_items)
             snapshots.append((region_code, region_name, region_items))
     return all_items, regions_available, failed_regions, datetime.now(timezone.utc).isoformat(timespec="seconds"), snapshots
+
+
+async def scan_all_chart_types() -> dict[str, object]:
+    saved_regions: set[str] = set()
+    snapshots_saved = 0
+    items_saved = 0
+    failed_feeds = 0
+    updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    for chart in CHARTS:
+        async with _worldwide_fetch_locks[chart]:
+            all_items, regions_available, failed_regions, updated_at, snapshots = await run_in_threadpool(
+                _fetch_worldwide_chart, chart
+            )
+            if not regions_available:
+                raise RuntimeError(f"Could not reach any storefronts for the {chart} chart.")
+            await save_chart_snapshots(chart, snapshots)
+            saved_regions.update(region_code for region_code, _, _ in snapshots)
+            snapshots_saved += len(snapshots)
+            items_saved += sum(len(items) for _, _, items in snapshots)
+            failed_feeds += failed_regions
+            with _worldwide_cache_locks[chart]:
+                _worldwide_cache[chart] = (
+                    time.monotonic(),
+                    all_items,
+                    regions_available,
+                    failed_regions,
+                    updated_at,
+                    True,
+                )
+
+    return {
+        "chartTypes": len(CHARTS),
+        "regionsSaved": len(saved_regions),
+        "snapshotsSaved": snapshots_saved,
+        "itemsSaved": items_saved,
+        "failedFeeds": failed_feeds,
+        "updatedAt": updated_at,
+    }
+
+
+@app.post("/api/scan")
+async def trigger_full_scan() -> dict[str, object]:
+    global _last_manual_scan_at
+    async with _manual_scan_lock:
+        now = time.monotonic()
+        elapsed = now - _last_manual_scan_at
+        if elapsed < MANUAL_SCAN_COOLDOWN_SECONDS:
+            retry_after = max(1, int(MANUAL_SCAN_COOLDOWN_SECONDS - elapsed))
+            raise HTTPException(
+                status_code=429,
+                detail=f"A full scan ran recently. Try again in about {retry_after} seconds.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        try:
+            result = await scan_all_chart_types()
+        except HistoryStorageError as error:
+            logger.exception("Unable to save full chart scan")
+            raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
+        except (requests.RequestException, RuntimeError, ValueError) as error:
+            logger.exception("Unable to complete full chart scan")
+            raise HTTPException(status_code=502, detail="Could not complete the full chart scan.") from error
+        _last_manual_scan_at = time.monotonic()
+        return result
+
+
+@app.get("/api/worldwide-chart/cached")
+def get_cached_worldwide_chart(
+    chart: Literal["songs", "albums", "videos"] = "songs",
+    terms: str = Query(default="", max_length=500),
+) -> dict[str, object]:
+    with _worldwide_cache_locks[chart]:
+        cached = _worldwide_cache.get(chart)
+    if cached is None:
+        raise HTTPException(status_code=409, detail="No chart scan is available yet. Select Scan all charts first.")
+
+    _, all_items, regions_available, failed_regions, updated_at, history_saved = cached
+    search_terms = [term.strip().casefold() for term in terms.replace(",", "\n").splitlines() if term.strip()][:10]
+
+    def item_matches(item: dict[str, object]) -> bool:
+        title = str(item["title"]).strip().casefold()
+        artist = str(item["artist"]).strip().casefold()
+        return any(
+            artist == term
+            or title == term
+            or title.startswith(f"{term} (")
+            or title.startswith(f"{term} -")
+            for term in search_terms
+        )
+
+    matching_items = [item for item in all_items if not search_terms or item_matches(item)]
+    return {
+        "chart": chart,
+        "items": matching_items,
+        "regionsAvailable": regions_available,
+        "regionsTotal": len(REGIONS),
+        "failedRegions": failed_regions,
+        "updatedAt": updated_at,
+        "historySaved": history_saved,
+    }
 
 
 @app.get("/api/worldwide-chart")

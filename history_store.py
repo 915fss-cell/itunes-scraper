@@ -86,7 +86,9 @@ async def _save_chart_snapshot(
 ) -> None:
     pool = await get_pool()
     item_rows = _snapshot_item_rows(items)
-    snapshot_date = datetime.now(timezone.utc).date()
+    fetched_at = datetime.now(timezone.utc)
+    snapshot_date = fetched_at.date()
+    snapshot_hour = fetched_at.hour
 
     try:
         async with pool.acquire() as connection:
@@ -94,12 +96,12 @@ async def _save_chart_snapshot(
                 snapshot = await connection.fetchrow(
                     """
                     INSERT INTO itunes_chart_snapshots
-                        (region_code, region_name, chart_type, snapshot_date, fetched_at, item_count)
-                    VALUES ($1, $2, $3, $4, NOW(), $5)
-                    ON CONFLICT (region_code, chart_type, snapshot_date)
+                        (region_code, region_name, chart_type, snapshot_date, snapshot_hour, fetched_at, item_count)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7)
+                    ON CONFLICT (region_code, chart_type, snapshot_date, snapshot_hour)
                     DO UPDATE SET
                         region_name = EXCLUDED.region_name,
-                        fetched_at = NOW(),
+                        fetched_at = EXCLUDED.fetched_at,
                         item_count = EXCLUDED.item_count
                     RETURNING id
                     """,
@@ -107,6 +109,8 @@ async def _save_chart_snapshot(
                     region_name,
                     chart_type,
                     snapshot_date,
+                    snapshot_hour,
+                    fetched_at,
                     len(item_rows),
                 )
                 snapshot_id = snapshot["id"]
@@ -148,10 +152,46 @@ async def save_chart_snapshots(
         raise HistoryStorageError("One or more chart snapshots could not be saved.") from errors[0]
 
 
+async def list_history_calendar(year: int | None, month: int | None) -> dict[str, object]:
+    pool = await get_pool()
+    try:
+        async with pool.acquire() as connection:
+            latest_date = await connection.fetchval("SELECT MAX(snapshot_date) FROM itunes_chart_snapshots")
+            if year is None or month is None:
+                latest_date = latest_date or datetime.now(timezone.utc).date()
+                year, month = latest_date.year, latest_date.month
+            rows = await connection.fetch(
+                """
+                SELECT snapshot_date, chart_type, ARRAY_AGG(DISTINCT snapshot_hour ORDER BY snapshot_hour) AS hours
+                FROM itunes_chart_snapshots
+                WHERE snapshot_date >= make_date($1, $2, 1)
+                  AND snapshot_date < (make_date($1, $2, 1) + INTERVAL '1 month')::date
+                GROUP BY snapshot_date, chart_type
+                ORDER BY snapshot_date
+                """,
+                year,
+                month,
+            )
+    except Exception as error:
+        raise HistoryStorageError("Could not read chart history calendar.") from error
+
+    days: dict[str, dict[str, list[int]]] = {}
+    for row in rows:
+        day = row["snapshot_date"].isoformat()
+        days.setdefault(day, {})[row["chart_type"]] = list(row["hours"])
+    return {
+        "year": year,
+        "month": month,
+        "latestDate": latest_date.isoformat() if latest_date else None,
+        "days": days,
+    }
+
+
 async def list_history_snapshots(
     region_code: str | None,
     chart_type: str | None,
     snapshot_date: date | None,
+    snapshot_hour: int | None,
     limit: int,
     offset: int,
 ) -> tuple[list[dict[str, object]], int]:
@@ -160,6 +200,7 @@ async def list_history_snapshots(
         ($1::text IS NULL OR region_code = $1)
         AND ($2::text IS NULL OR chart_type = $2)
         AND ($3::date IS NULL OR snapshot_date = $3)
+        AND ($4::smallint IS NULL OR snapshot_hour = $4)
     """
 
     try:
@@ -169,15 +210,16 @@ async def list_history_snapshots(
                 region_code,
                 chart_type,
                 snapshot_date,
+                snapshot_hour,
             )
             rows = await connection.fetch(
                 f"""
                 WITH selected_snapshots AS (
-                    SELECT id, region_code, region_name, chart_type, snapshot_date, fetched_at, item_count
+                    SELECT id, region_code, region_name, chart_type, snapshot_date, snapshot_hour, fetched_at, item_count
                     FROM itunes_chart_snapshots
                     WHERE {where}
                     ORDER BY snapshot_date DESC, fetched_at DESC, region_name ASC, chart_type ASC
-                    LIMIT $4 OFFSET $5
+                    LIMIT $5 OFFSET $6
                 )
                 SELECT
                     s.id AS snapshot_id,
@@ -185,6 +227,7 @@ async def list_history_snapshots(
                     s.region_name,
                     s.chart_type,
                     s.snapshot_date,
+                    s.snapshot_hour,
                     s.fetched_at,
                     s.item_count,
                     i.item_id,
@@ -200,6 +243,7 @@ async def list_history_snapshots(
                 region_code,
                 chart_type,
                 snapshot_date,
+                snapshot_hour,
                 limit,
                 offset,
             )
@@ -217,6 +261,7 @@ async def list_history_snapshots(
                 "region": row["region_name"],
                 "chart": row["chart_type"],
                 "date": row["snapshot_date"].isoformat(),
+                "hour": row["snapshot_hour"],
                 "fetchedAt": row["fetched_at"].isoformat(),
                 "itemCount": row["item_count"],
                 "items": [],
