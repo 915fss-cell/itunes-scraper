@@ -1,3 +1,8 @@
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+from threading import Lock
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -7,6 +12,7 @@ from fastapi.responses import HTMLResponse
 
 from countrydata import REGIONS
 from live_filter import LIVE_FILTER_HTML
+from worldwide_dashboard import WORLDWIDE_DASHBOARD_HTML
 
 CHARTS = {
     "songs": "topsongs",
@@ -19,6 +25,11 @@ app = FastAPI(title="iTunes Charts Worldwide")
 
 @app.get("/", response_class=HTMLResponse)
 def home() -> str:
+    return WORLDWIDE_DASHBOARD_HTML
+
+
+@app.get("/classic-charts", response_class=HTMLResponse)
+def classic_charts() -> str:
     return """<!doctype html>
 <html lang="en">
 <head>
@@ -205,34 +216,28 @@ def get_regions() -> dict[str, dict[str, str]]:
     return {"regions": REGIONS}
 
 
-@app.get("/api/chart")
-def get_chart(
-    region: str = Query(default="us", pattern="^[a-z]{2}$"),
-    chart: Literal["songs", "albums", "videos"] = "songs",
-    limit: int = Query(default=100, ge=10, le=100),
-) -> dict[str, object]:
-    if region not in REGIONS.values():
-        raise HTTPException(status_code=422, detail="Choose a supported country or region.")
+WORLDWIDE_CACHE_SECONDS = 300
+_worldwide_cache: dict[str, tuple[float, list[dict[str, object]], int, int, str]] = {}
+_worldwide_cache_locks = {chart: Lock() for chart in CHARTS}
 
+
+def _fetch_chart_items(region: str, chart: str, limit: int = 100) -> list[dict[str, object]]:
     feed_url = f"https://itunes.apple.com/{region}/rss/{CHARTS[chart]}/limit={limit}/explicit=true/json"
-    try:
-        response = requests.get(
-            feed_url,
-            headers={"User-Agent": "iTunesChartsExplorer/1.0"},
-            timeout=12,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except requests.RequestException as error:
-        raise HTTPException(status_code=502, detail="Could not reach Apple’s chart feed. Please try again.") from error
-    except ValueError as error:
-        raise HTTPException(status_code=502, detail="Apple’s chart feed returned an unexpected response.") from error
+    response = requests.get(
+        feed_url,
+        headers={"User-Agent": "iTunesChartsExplorer/1.0"},
+        timeout=12,
+    )
+    response.raise_for_status()
+    payload = response.json()
 
     entries = payload.get("feed", {}).get("entry", [])
     if isinstance(entries, dict):
         entries = [entries]
+    if not isinstance(entries, list):
+        entries = []
 
-    items = []
+    items: list[dict[str, object]] = []
     for rank, entry in enumerate(entries, start=1):
         if not isinstance(entry, dict):
             continue
@@ -252,8 +257,17 @@ def get_chart(
             ),
             "",
         )
+        identity = entry.get("id", {})
+        identity_attributes = identity.get("attributes", {}) if isinstance(identity, dict) else {}
+        item_id = identity_attributes.get("im:id", "")
+        if not item_id and isinstance(identity, dict):
+            identity_label = identity.get("label", "")
+            if isinstance(identity_label, str):
+                id_match = re.search(r"(?:/id|[?&]i=)(\d+)", identity_label)
+                item_id = id_match.group(1) if id_match else ""
         items.append(
             {
+                "itemId": str(item_id),
                 "rank": rank,
                 "title": str(title),
                 "artist": str(artist),
@@ -261,5 +275,81 @@ def get_chart(
                 "link": link,
             }
         )
+    return items
 
+
+@app.get("/api/chart")
+def get_chart(
+    region: str = Query(default="us", pattern="^[a-z]{2}$"),
+    chart: Literal["songs", "albums", "videos"] = "songs",
+    limit: int = Query(default=100, ge=10, le=100),
+) -> dict[str, object]:
+    if region not in REGIONS.values():
+        raise HTTPException(status_code=422, detail="Choose a supported country or region.")
+    try:
+        items = _fetch_chart_items(region, chart, limit)
+    except requests.RequestException as error:
+        raise HTTPException(status_code=502, detail="Could not reach Apple’s chart feed. Please try again.") from error
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail="Apple’s chart feed returned an unexpected response.") from error
     return {"region": region, "chart": chart, "items": items}
+
+
+@app.get("/api/worldwide-chart")
+def get_worldwide_chart(
+    chart: Literal["songs", "albums", "videos"] = "songs",
+    terms: str = Query(default="Felix,Unfair,Olivia Rodrigo,ILLIT", max_length=500),
+) -> dict[str, object]:
+    now = time.monotonic()
+    with _worldwide_cache_locks[chart]:
+        cached = _worldwide_cache.get(chart)
+        if cached and now - cached[0] < WORLDWIDE_CACHE_SECONDS:
+            _, all_items, regions_available, failed_regions, updated_at = cached
+        else:
+            all_items: list[dict[str, object]] = []
+            failed_regions = 0
+            regions_available = 0
+            with ThreadPoolExecutor(max_workers=16) as executor:
+                future_regions = {
+                    executor.submit(_fetch_chart_items, region_code, chart, 100): (region_name, region_code)
+                    for region_name, region_code in REGIONS.items()
+                }
+                for future in as_completed(future_regions):
+                    region_name, region_code = future_regions[future]
+                    try:
+                        region_items = future.result()
+                    except (requests.RequestException, ValueError, KeyError, TypeError):
+                        failed_regions += 1
+                        continue
+                    regions_available += 1
+                    for item in region_items:
+                        item["region"] = region_name
+                        item["regionCode"] = region_code
+                    all_items.extend(region_items)
+            if not regions_available:
+                raise HTTPException(status_code=502, detail="Could not reach any Apple chart storefronts. Please try again.")
+            updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            _worldwide_cache[chart] = (time.monotonic(), all_items, regions_available, failed_regions, updated_at)
+
+    search_terms = [term.strip().casefold() for term in re.split(r"[\n,]+", terms) if term.strip()][:10]
+
+    def item_matches(item: dict[str, object]) -> bool:
+        title = str(item["title"]).strip().casefold()
+        artist = str(item["artist"]).strip().casefold()
+        return any(
+            artist == term
+            or title == term
+            or title.startswith(f"{term} (")
+            or title.startswith(f"{term} -")
+            for term in search_terms
+        )
+
+    matching_items = [item for item in all_items if search_terms and item_matches(item)]
+    return {
+        "chart": chart,
+        "items": matching_items,
+        "regionsAvailable": regions_available,
+        "regionsTotal": len(REGIONS),
+        "failedRegions": failed_regions,
+        "updatedAt": updated_at,
+    }
