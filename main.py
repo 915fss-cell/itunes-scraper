@@ -20,6 +20,7 @@ from history_store import (
     HistoryStorageError,
     close_history_pool,
     list_history_calendar,
+    list_history_snapshot_times,
     list_history_snapshots,
     list_previous_chart_ranks,
     save_chart_snapshots,
@@ -282,19 +283,34 @@ async def get_history_calendar(
         raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
 
 
+@app.get("/api/history/times")
+async def get_history_snapshot_times(
+    chart: Literal["songs", "albums", "videos"],
+    snapshot_date: date = Query(alias="date"),
+    hour: int = Query(ge=0, le=23),
+) -> dict[str, list[str]]:
+    try:
+        times = await list_history_snapshot_times(snapshot_date, chart, hour)
+    except HistoryStorageError as error:
+        logger.exception("Unable to load chart snapshot times")
+        raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
+    return {"times": [snapshot_time.isoformat() for snapshot_time in times]}
+
+
 @app.get("/api/history")
 async def get_history(
     region: str | None = Query(default=None, pattern="^[a-z]{2}$"),
     chart: Literal["songs", "albums", "videos"] | None = None,
     snapshot_date: date | None = Query(default=None, alias="date"),
     hour: int | None = Query(default=None, ge=0, le=23),
+    minute: int | None = Query(default=None, ge=0, le=59),
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0, le=1_000_000),
 ) -> dict[str, object]:
     if region is not None and region not in REGION_NAMES_BY_CODE:
         raise HTTPException(status_code=422, detail="Choose a supported country or region.")
     try:
-        snapshots, total = await list_history_snapshots(region, chart, snapshot_date, hour, limit, offset)
+        snapshots, total = await list_history_snapshots(region, chart, snapshot_date, hour, minute, limit, offset)
     except HistoryStorageError as error:
         logger.exception("Unable to load chart history")
         raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
