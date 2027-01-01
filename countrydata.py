@@ -1,16 +1,40 @@
-import pandas as pd
-import requests
-import time
-from datetime import date
-from bs4 import BeautifulSoup as soup
-from urllib.request import Request, urlopen
-import streamlit as st
-import base64
-import json
-import pandas as pd
-from pandas.io.json import json_normalize
-#import feedparser
-import xml.etree.ElementTree as ET
-import main
-
-# --------- Country Data ----------
+# Apple iTunes Store storefronts available through the public RSS chart endpoint.
+REGIONS = {
+    "Algeria": "dz", "Angola": "ao", "Anguilla": "ai", "Antigua and Barbuda": "ag",
+    "Argentina": "ar", "Armenia": "am", "Australia": "au", "Austria": "at",
+    "Azerbaijan": "az", "Bahrain": "bh", "Barbados": "bb", "Belgium": "be",
+    "Belize": "bz", "Benin": "bj", "Bermuda": "bm", "Bhutan": "bt",
+    "Bolivia": "bo", "Botswana": "bw", "Brazil": "br", "Brunei": "bn",
+    "Bulgaria": "bg", "Burkina Faso": "bf", "Cambodia": "kh", "Canada": "ca",
+    "Cape Verde": "cv", "Cayman Islands": "ky", "Chad": "td", "Chile": "cl",
+    "China": "cn", "Colombia": "co", "Congo": "cg", "Costa Rica": "cr",
+    "Côte d’Ivoire": "ci", "Croatia": "hr", "Cyprus": "cy", "Czechia": "cz",
+    "Denmark": "dk", "Dominica": "dm", "Dominican Republic": "do", "Ecuador": "ec",
+    "Egypt": "eg", "El Salvador": "sv", "Estonia": "ee", "Fiji": "fj",
+    "Finland": "fi", "France": "fr", "Gambia": "gm", "Germany": "de",
+    "Ghana": "gh", "Greece": "gr", "Grenada": "gd", "Guatemala": "gt",
+    "Guinea-Bissau": "gw", "Honduras": "hn", "Hong Kong": "hk", "Hungary": "hu",
+    "Iceland": "is", "India": "in", "Indonesia": "id", "Ireland": "ie",
+    "Israel": "il", "Italy": "it", "Jamaica": "jm", "Japan": "jp",
+    "Jordan": "jo", "Kazakhstan": "kz", "Kenya": "ke", "Korea, Republic of": "kr",
+    "Kuwait": "kw", "Kyrgyzstan": "kg", "Laos": "la", "Latvia": "lv",
+    "Lebanon": "lb", "Liberia": "lr", "Lithuania": "lt", "Luxembourg": "lu",
+    "Macau": "mo", "Madagascar": "mg", "Malaysia": "my", "Mali": "ml",
+    "Malta": "mt", "Mauritania": "mr", "Mauritius": "mu", "Mexico": "mx",
+    "Micronesia": "fm", "Moldova": "md", "Mongolia": "mn", "Montserrat": "ms",
+    "Mozambique": "mz", "Namibia": "na", "Nepal": "np", "Netherlands": "nl",
+    "New Zealand": "nz", "Nicaragua": "ni", "Niger": "ne", "Nigeria": "ng",
+    "Norway": "no", "Oman": "om", "Pakistan": "pk", "Panama": "pa",
+    "Papua New Guinea": "pg", "Paraguay": "py", "Peru": "pe", "Philippines": "ph",
+    "Poland": "pl", "Portugal": "pt", "Qatar": "qa", "Romania": "ro",
+    "Russia": "ru", "Saint Kitts and Nevis": "kn", "Saint Lucia": "lc",
+    "Saint Vincent and the Grenadines": "vc", "Saudi Arabia": "sa", "Senegal": "sn",
+    "Seychelles": "sc", "Sierra Leone": "sl", "Singapore": "sg", "Slovakia": "sk",
+    "Slovenia": "si", "Solomon Islands": "sb", "South Africa": "za", "Spain": "es",
+    "Sri Lanka": "lk", "Suriname": "sr", "Swaziland": "sz", "Sweden": "se",
+    "Switzerland": "ch", "Taiwan": "tw", "Tanzania": "tz", "Thailand": "th",
+    "Trinidad and Tobago": "tt", "Tunisia": "tn", "Turkey": "tr", "Turks and Caicos Islands": "tc",
+    "Uganda": "ug", "Ukraine": "ua", "United Arab Emirates": "ae", "United Kingdom": "gb",
+    "United States": "us", "Uruguay": "uy", "Uzbekistan": "uz", "Venezuela": "ve",
+    "Vietnam": "vn", "Zambia": "zm", "Zimbabwe": "zw",
+}

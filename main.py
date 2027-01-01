@@ -1,210 +1,125 @@
-import pandas as pd
+from datetime import datetime, timezone
+from html import escape
+from urllib.parse import urlparse
+
 import requests
-import time
-from datetime import date
-from bs4 import BeautifulSoup as soup
-from urllib.request import Request, urlopen
 import streamlit as st
-import base64
-import json
-#from pandas.json_normalize import json_normalize # Will return with more documentation
-#import feedparser
-import xml.etree.ElementTree as ET
+
+from countrydata import REGIONS
+
+CHARTS = {
+    "Top songs": "topsongs",
+    "Top albums": "topalbums",
+    "Top music videos": "topmusicvideos",
+}
+
+st.set_page_config(
+    page_title="iTunes Charts Worldwide",
+    page_icon="♫",
+    layout="wide",
+    initial_sidebar_state="auto",
+)
+
+st.markdown(
+    """
+    <style>
+    :root { color-scheme: dark; }
+    .stApp { background: #101923; color: #f2f5f7; }
+    [data-testid="stSidebar"] { background: #17232e; border-right: 1px solid #2c3944; }
+    .block-container { padding-top: 2.7rem; max-width: 1320px; }
+    .eyebrow { color: #c3ed45; font-size: .76rem; font-weight: 750; letter-spacing: .17em; text-transform: uppercase; }
+    .hero-title { color: #f2f5f7; font-size: clamp(2.5rem, 6vw, 4.5rem); font-weight: 780; letter-spacing: -.065em; line-height: 1.02; margin: .5rem 0 1rem; }
+    .hero-copy { color: #aab7c1; font-size: 1.08rem; line-height: 1.55; max-width: 650px; }
+    .chart-item { border-top: 1px solid #34414a; padding: 1rem 0; }
+    .rank { color: #c3ed45; font-variant-numeric: tabular-nums; font-size: .95rem; font-weight: 750; }
+    .item-title { color: #f2f5f7; font-weight: 650; font-size: 1.02rem; line-height: 1.35; }
+    .item-meta { color: #aab7c1; font-size: .9rem; line-height: 1.5; }
+    div[data-testid="stSelectbox"] label, div[data-testid="stTabs"] button { color: #f2f5f7; }
+    [data-testid="stWidgetLabel"] p, [data-testid="stCaptionContainer"] p { color: #aab7c1 !important; }
+    [data-testid="stBaseLinkButton-tertiary"] { color: #c3ed45 !important; }
+    [data-testid="stBaseLinkButton-tertiary"]:hover { color: #f2f5f7 !important; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 
-
-ts = int(time.time())
-today = date.today()
-print(today)
-#st.write(today)
-
-st.title('ContentCharts Web-Application')
-st.write("""You are visiting on:    """ + str(today))
-#sidebar_selection = st.sidebar.radio(
-#    'Select location data to display:',
-#    ['Show Global', 'Show U.S', 'Show U.K', 'Show other'],
-#)
-
-
-#sidebar_selection = st.sidebar.radio(
-#    'Select music platform chart data to display:',
-#    ['Show All', 'Show Apple Music', 'Show iTunes Store (Music)', 'Show none'],
-#)
-
-#sidebar_selection = st.sidebar.radio(
-#    'Select movie platform chart data to display:',
-#    ['Show All', 'Show iTunes Store (Movies/AppleTV)', 'Show none'],
-#)
-
-#sidebar_selection = st.sidebar.radio(
-#    'Select podcast platform chart data to display:',
-#    ['Show All', 'Show Apple Podcasts', 'Show none'],
-#)
-
-#sidebar_selection = st.sidebar.radio(
-#    'Select app platform chart data to display:',
-#    ['Show All', 'Show App Store', 'Show none'],
-#)
+@st.cache_data(ttl=600, show_spinner=False)
+def fetch_chart(region_code: str, chart_id: str, limit: int) -> list[dict]:
+    url = f"https://itunes.apple.com/{region_code}/rss/{chart_id}/limit={limit}/explicit=true/json"
+    response = requests.get(
+        url,
+        headers={"User-Agent": "iTunesChartsExplorer/1.0"},
+        timeout=15,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    entries = payload.get("feed", {}).get("entry", [])
+    items = []
+    for rank, entry in enumerate(entries, start=1):
+        title = entry.get("im:name", {}).get("label", "Untitled")
+        artist = entry.get("im:artist", {}).get("label", "Unknown artist")
+        images = entry.get("im:image", [])
+        image = images[-1].get("label") if images else None
+        links = entry.get("link", [])
+        if isinstance(links, dict):
+            links = [links]
+        link = next(
+            (item.get("attributes", {}).get("href", "") for item in links if isinstance(item, dict)),
+            "",
+        )
+        if link and urlparse(link).scheme != "https":
+            link = ""
+        items.append({"rank": rank, "title": title, "artist": artist, "image": image, "link": link})
+    return items
 
 
-rss_urls = [
-    # AM Most Played Songs
-    'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/songs.json',
-    # AM Most Played Albums
-    'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/albums.json',
-    # AM Most Played Playlists
-    'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/playlists.json',
-    # AM Most Played Music Videos
-    'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/music-videos.json',
-    # iTunes Most Actively Bought Songs
-    'https://itunes.apple.com/us/rss/topsongs/limit=100/explicit=true/json',
-    # iTunes Most Actively Bought Albums
-    'https://itunes.apple.com/us/rss/topalbums/limit=100/explicit=true/json',
-    # iTunes Most Actively Bought Music Videos
-    'https://itunes.apple.com/us/rss/topmusicvideos/limit=100/explicit=true/json'
-]
+with st.sidebar:
+    st.markdown("<p class='eyebrow'>Browse storefronts</p>", unsafe_allow_html=True)
+    region = st.selectbox(
+        "Country or region",
+        options=list(REGIONS),
+        index=list(REGIONS).index("United States"),
+        help="Choose an iTunes Store storefront to load its live chart.",
+    )
+    limit = st.select_slider("Chart size", options=[10, 25, 50, 100], value=100)
+    st.caption("Charts are provided by Apple’s public iTunes RSS feeds and refresh every 10 minutes.")
 
+st.markdown("<p class='eyebrow'>Worldwide · iTunes Store</p>", unsafe_allow_html=True)
+st.markdown("<h1 class='hero-title'>The charts,<br>everywhere.</h1>", unsafe_allow_html=True)
+st.markdown(
+    f"<p class='hero-copy'>Explore what listeners are buying in <strong>{region}</strong>. Switch storefronts to see how the sound changes around the world.</p>",
+    unsafe_allow_html=True,
+)
 
+chart_names = list(CHARTS)
+tabs = st.tabs(chart_names)
+for tab, chart_name in zip(tabs, chart_names):
+    with tab:
+        try:
+            with st.spinner(f"Loading {chart_name.lower()} in {region}…"):
+                entries = fetch_chart(REGIONS[region], CHARTS[chart_name], limit)
+            if not entries:
+                st.info("Apple returned no chart entries for this storefront.")
+            else:
+                st.caption(f"{len(entries)} entries · {region} storefront")
+                for item in entries:
+                    with st.container():
+                        artwork, details = st.columns([1, 6])
+                        if item["image"]:
+                            artwork.image(item["image"], width=76)
+                        details.markdown(
+                            f"<div class='chart-item'><span class='rank'>#{item['rank']:02d}</span>&nbsp;&nbsp; "
+                            f"<span class='item-title'>{escape(item['title'])}</span><br>"
+                            f"<span class='item-meta'>{escape(item['artist'])}</span></div>",
+                            unsafe_allow_html=True,
+                        )
+                        if item["link"]:
+                            details.link_button("Open in iTunes", item["link"], type="tertiary")
+        except requests.RequestException:
+            st.error("Could not reach Apple’s chart feed. Try again in a moment or choose another storefront.")
+        except (ValueError, KeyError, TypeError):
+            st.error("Apple’s chart feed returned an unexpected response for this storefront.")
 
-
-#data = []
-#for url in rss_urls:
-#    response = requests.get(url).json()
-#    entries = response['feed']['results']
-#    for results in rss_urls:
-#        data.append({
-#            'type': results['contentType']['attributes']['label'],
-#            'title': results['title']['label'],
-#            'artist': results['im:artist']['label'],
-#            'release_date': results['im:releaseDate']['label'],
-#            'price': results.get('im:price', {}).get('label', ''),
-#            'link': results['link']['attributes']['href']
-#        })
-
-#for url in rss_urls:
-    #response = requests.get(url)
-    #root = ET.fromstring(response.text)
-
-    #for item in root.iter('title'):
-        #print(item.find('title').text)
-
-
-#sidebar_selection = st.sidebar.radio(
-    #'Select location data to display:',
-    #['Show All', 'Show Apple Music', 'Show iTunes Store (Music)', 'Show App Store',
-# 'Show iTunes Store (Movies)(Apple TV), 'Show iTunes Store (TV Shows)(Apple TV)],)
-
-
-# Apple Music (United States)
-def get_data():
-    Played_songs = 'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/songs.json'
-    Played_albums ='https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/albums.json'
-    playedsongs = pd.read_json(Played_songs)
-    playedalbums = pd.read_json(Played_albums)
-    Played_playlists = 'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/playlists.json'
-    playedplaylists = pd.read_json(Played_playlists)
-    Played_mvs = 'https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/music-videos.json'
-    playedmvs = pd.read_json(Played_mvs)
-
-    return playedsongs, playedalbums, playedplaylists, playedmvs
-
-playedsongs, playedalbums, playedplaylists, playedmvs = get_data()
-
-
-print("-----Apple Music Charts (Top 100)-----")
-print("**Top songs actively played " + str(playedsongs))
-print("**Top albums actively played " + str(playedalbums))
-print("**Top playlists actively played " + str(playedplaylists))
-print("**Top Music Videos actively played " + str(playedmvs))
-
-st.header("Apple Music Charts (Top 100)")
-st.subheader("**Top songs actively played** " + str(playedsongs))
-st.subheader("**Top albums actively played** " + str(playedalbums))
-st.subheader("**Top playlists actively played** " + str(playedplaylists))
-st.subheader("**Top Music Videos actively played** " + str(playedmvs))
-
-
-# iTunes Store Music (United States)
-def get_data():
-    Top_songs = 'https://itunes.apple.com/us/rss/topsongs/limit=100/explicit=true/json'
-    topsongs = pd.read_json(Top_songs)
-    Top_albums = 'https://itunes.apple.com/us/rss/topalbums/limit=100/explicit=true/json'
-    topalbums = pd.read_json(Top_albums)
-    Top_mvs = 'https://itunes.apple.com/us/rss/topmusicvideos/limit=100/explicit=true/json'
-    topmvs = pd.read_json(Top_mvs)
-
-    return topsongs, topalbums, topmvs
-
-
-
-topsongs, topalbums, topmvs = get_data()
-print("-----iTunes Store Music Charts (Top 100)-----")
-print("**Top songs actively purchased " + str(topsongs))
-print("**Top albums actively purchased " + str(topalbums))
-print("**Top Music Videos actively purchased " + str(topmvs))
-
-st.header("iTunes Store Music Charts (Top 100)")
-st.subheader("**Top songs actively purchased** " + str(topsongs))
-st.subheader("**Top albums actively purchased** " + str(topalbums))
-st.subheader("**Top Music Videos actively purchased** " + str(topmvs))
-
-#App Store (United States)
-# Top Free, Paid Apps
-def get_data():
-    Top_free = 'https://rss.applemarketingtools.com/api/v2/us/apps/top-free/50/apps.json'
-    topfree = pd.read_json(Top_free)
-    Top_paid = 'https://rss.applemarketingtools.com/api/v2/us/apps/top-paid/50/apps.json'
-    toppaid = pd.read_json(Top_paid)
-
-    return topfree, toppaid
-
-topfree, toppaid = get_data()
-print("-----App Store Charts (Top 100)-----")
-print("**Top free apps actively downloaded " + str(topfree))
-print("**Top paid apps actively purchased " + str(toppaid))
-
-st.header("App Store Charts (Top 100)")
-st.subheader("**Top free apps actively downloaded** " + str(topfree))
-st.subheader("**Top paid apps actively purchased** " + str(toppaid))
-
-
-# iTunes Store Movies (AppleTV) (United States)
-def get_data():
-    Top_movies = 'https://itunes.apple.com/us/rss/topmovies/limit=100/explicit=true/json'
-    topmovies = pd.read_json(Top_movies)
-
-    return topmovies
-topmovies = get_data()
-print("-----iTunes Store Movies (AppleTV) Charts (Top 100)-----")
-print("**Top movies actively purchased " + str(topmovies))
-
-
-st.header("iTunes Store Movies (AppleTV) Charts (Top 100)")
-st.subheader("**Top movies actively purchased** " + str(topmovies))
-
-
-# Apple Podcasts (United States)
-def get_data():
-    Top_podcasts = 'https://rss.applemarketingtools.com/api/v2/us/podcasts/top/100/podcasts.json'
-    toppodcasts = pd.read_json(Top_podcasts)
-    Top_podeps = 'https://rss.applemarketingtools.com/api/v2/us/podcasts/top/100/podcast-episodes.json'
-    toppodeps = pd.read_json(Top_podeps)
-    Top_podsubs = 'https://rss.applemarketingtools.com/api/v2/us/podcasts/top-subscriber/50/podcast-channels.json'
-    toppodsubs = pd.read_json(Top_podsubs)
-
-
-    return toppodcasts, toppodeps, toppodsubs
-
-toppodcasts, toppodeps, toppodsubs = get_data()
-print("-----Apple Podcasts Charts (Top 100)-----")
-print("**Top podcasts actively listened to " + str(toppodcasts))
-print("**Top podcast episodes actively listened to " + str(toppodeps))
-print("**Top podcasts actively subscribed to " + str(toppodsubs))
-
-
-
-st.header("Apple Podcasts Charts (Top 100)")
-st.subheader("**Top podcasts actively listened to** " + str(toppodcasts))
-st.subheader("Top podcast episodes actively listened to " + str(toppodeps))
-st.subheader("Top podcasts actively subscribed to " + str(toppodsubs))
-
+st.divider()
+st.caption(f"Data from Apple iTunes RSS · Last updated {datetime.now(timezone.utc).strftime('%H:%M UTC')}")
