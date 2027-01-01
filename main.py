@@ -459,7 +459,13 @@ async def trigger_full_scan() -> dict[str, object]:
     async with _manual_scan_lock:
         now = time.monotonic()
         elapsed = now - _last_manual_scan_at
-        if elapsed < MANUAL_SCAN_COOLDOWN_SECONDS:
+        cache_available = True
+        for chart in CHARTS:
+            with _worldwide_cache_locks[chart]:
+                if chart not in _worldwide_cache:
+                    cache_available = False
+                    break
+        if cache_available and elapsed < MANUAL_SCAN_COOLDOWN_SECONDS:
             retry_after = max(1, int(MANUAL_SCAN_COOLDOWN_SECONDS - elapsed))
             raise HTTPException(
                 status_code=429,

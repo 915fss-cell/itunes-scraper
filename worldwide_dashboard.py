@@ -322,12 +322,6 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       requestController?.abort();
       requestController = new AbortController();
       const currentController = requestController;
-      if (isLiveFilter && !hasScanned) {
-        status.className = "status";
-        status.textContent = "Charts are idle. Select Scan all charts to capture all chart types and storefronts.";
-        results.replaceChildren();
-        return;
-      }
       const params = new URLSearchParams({ chart: activeChart, terms: isLiveFilter ? targetInput.value : "" });
       status.className = "status";
       status.textContent = "Refreshing current charts across Apple storefronts…";
@@ -350,6 +344,13 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       } catch (error) {
         if (error.name === "AbortError") return;
         latestPayload = null;
+        if (isLiveFilter && error.message === "No chart scan is available yet. Select Scan all charts first.") {
+          hasScanned = false;
+          status.className = "status";
+          status.textContent = "No cached scan is available yet. Select Scan all charts to capture all chart types and storefronts.";
+          countLabel.textContent = "Ready to scan";
+          return;
+        }
         status.className = "status error";
         status.textContent = error.message || "Could not reach Apple’s chart feeds. Please try again.";
         const retry = document.createElement("button");
@@ -369,7 +370,17 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       try {
         const response = await fetch("/api/scan", { method: "POST" });
         const payload = await response.json();
-        if (!response.ok) throw new Error(payload.detail || "Could not scan all charts.");
+        if (!response.ok) {
+          if (response.status === 429) {
+            hasScanned = true;
+            await loadChart();
+            if (latestPayload) {
+              status.textContent = `A full scan ran recently. Showing its cached results; you can scan again in about ${payload.detail.match(/about (\d+) seconds/)?.[1] || "a few"} seconds.`;
+              return;
+            }
+          }
+          throw new Error(payload.detail || "Could not scan all charts.");
+        }
         hasScanned = true;
         countLabel.textContent = `Saved ${payload.chartTypes} chart types · ${payload.regionsSaved} storefronts`;
         await loadChart();
@@ -407,11 +418,10 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
     });
 
     if (isLiveFilter) {
-      status.textContent = "Charts are idle until you select Scan all charts.";
-      countLabel.textContent = "Ready to scan";
-    } else {
-      loadChart();
+      hasScanned = true;
+      countLabel.textContent = "Checking for saved scan…";
     }
+    loadChart();
   </script>
 </body>
 </html>"""
