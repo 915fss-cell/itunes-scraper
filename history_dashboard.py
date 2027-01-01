@@ -464,8 +464,19 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
           if (payload.snapshots.length === 0) break;
         } while (offset < total);
         if (controller !== requestController) return;
+        const selectedArtists = new Set(["felix", "olivia rodrigo", "illit"]);
+        const selectedSongs = new Set(["unfair"]);
+        const isSelectedRelease = (item) => {
+          const artist = String(item.artist || "").trim().toLocaleLowerCase();
+          const title = String(item.title || "").trim().toLocaleLowerCase();
+          return selectedArtists.has(artist) || (selectedSongs.has(title) && artist === "felix");
+        };
+        resultItems = resultItems.filter(isSelectedRelease);
+        resultSnapshots = resultSnapshots
+          .map((snapshot) => ({ ...snapshot, items: snapshot.items.filter(isSelectedRelease) }))
+          .filter((snapshot) => snapshot.items.length > 0);
         renderResults();
-        status.textContent = `${resultItems.length.toLocaleString()} saved chart entries across ${resultSnapshots.length} storefronts.`;
+        status.textContent = `${resultItems.length.toLocaleString()} selected chart entries across ${resultSnapshots.length} storefronts.`;
       } catch (error) {
         if (error.name === "AbortError") return;
         status.className = "status error";

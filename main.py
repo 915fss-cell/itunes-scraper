@@ -295,6 +295,8 @@ async def get_history(
 
 
 WORLDWIDE_CACHE_SECONDS = 300
+SELECTED_ARTISTS = {"felix", "olivia rodrigo", "illit"}
+SELECTED_SONGS = {"unfair"}
 _worldwide_cache: dict[str, tuple[float, list[dict[str, object]], int, int, str, bool]] = {}
 _worldwide_cache_locks = {chart: Lock() for chart in CHARTS}
 _worldwide_fetch_locks = {chart: asyncio.Lock() for chart in CHARTS}
@@ -489,7 +491,12 @@ def get_cached_worldwide_chart(
     _, all_items, regions_available, failed_regions, updated_at, history_saved = cached
     search_terms = [term.strip().casefold() for term in terms.replace(",", "\n").splitlines() if term.strip()][:10]
 
-    def item_matches(item: dict[str, object]) -> bool:
+    def selected_item_matches(item: dict[str, object]) -> bool:
+        title = str(item["title"]).strip().casefold()
+        artist = str(item["artist"]).strip().casefold()
+        return artist in SELECTED_ARTISTS or (title in SELECTED_SONGS and artist == "felix")
+
+    def item_matches_search(item: dict[str, object]) -> bool:
         title = str(item["title"]).strip().casefold()
         artist = str(item["artist"]).strip().casefold()
         return any(
@@ -500,7 +507,10 @@ def get_cached_worldwide_chart(
             for term in search_terms
         )
 
-    matching_items = [item for item in all_items if not search_terms or item_matches(item)]
+    matching_items = [
+        item for item in all_items
+        if selected_item_matches(item) and (not search_terms or item_matches_search(item))
+    ]
     return {
         "chart": chart,
         "items": matching_items,
