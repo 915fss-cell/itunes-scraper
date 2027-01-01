@@ -1,7 +1,10 @@
+import asyncio
+import logging
 import re
 import time
+from contextlib import asynccontextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from threading import Lock
 from typing import Literal
 from urllib.parse import urlparse
@@ -9,8 +12,11 @@ from urllib.parse import urlparse
 import requests
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
+from starlette.concurrency import run_in_threadpool
 
 from countrydata import REGIONS
+from history_dashboard import HISTORY_PAGE_HTML
+from history_store import HistoryStorageError, close_history_pool, list_history_snapshots, save_chart_snapshots
 from worldwide_dashboard import WORLDWIDE_DASHBOARD_HTML
 
 CHARTS = {
@@ -19,7 +25,19 @@ CHARTS = {
     "videos": "topmusicvideos",
 }
 
-app = FastAPI(title="iTunes Charts Worldwide")
+logger = logging.getLogger(__name__)
+REGION_NAMES_BY_CODE = {code: name for name, code in REGIONS.items()}
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        yield
+    finally:
+        await close_history_pool()
+
+
+app = FastAPI(title="iTunes Charts Worldwide", lifespan=lifespan)
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -102,6 +120,7 @@ def classic_charts() -> str:
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/" aria-current="page">Charts</a>
         <a href="/live-filter">Live filter</a>
+        <a href="/history">History</a>
       </nav>
     </div>
   </header>
@@ -189,7 +208,8 @@ def classic_charts() -> str:
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.detail || "Could not load the chart.");
         renderItems(payload.items);
-        status.textContent = `${payload.items.length} entries · ${regionName.textContent} storefront`;
+        const chartStatus = `${payload.items.length} entries · ${regionName.textContent} storefront`;
+        status.textContent = payload.historySaved ? chartStatus : `${chartStatus} The history snapshot could not be saved.`;
       } catch (error) {
         status.className = "status error";
         status.textContent = error.message || "Could not reach Apple’s chart feed. Please try again.";
@@ -231,14 +251,38 @@ def live_filter() -> str:
     return WORLDWIDE_DASHBOARD_HTML
 
 
+@app.get("/history", response_class=HTMLResponse)
+def history() -> str:
+    return HISTORY_PAGE_HTML
+
+
 @app.get("/api/regions")
 def get_regions() -> dict[str, dict[str, str]]:
     return {"regions": REGIONS}
 
 
+@app.get("/api/history")
+async def get_history(
+    region: str | None = Query(default=None, pattern="^[a-z]{2}$"),
+    chart: Literal["songs", "albums", "videos"] | None = None,
+    snapshot_date: date | None = Query(default=None, alias="date"),
+    limit: int = Query(default=20, ge=1, le=50),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
+) -> dict[str, object]:
+    if region is not None and region not in REGION_NAMES_BY_CODE:
+        raise HTTPException(status_code=422, detail="Choose a supported country or region.")
+    try:
+        snapshots, total = await list_history_snapshots(region, chart, snapshot_date, limit, offset)
+    except HistoryStorageError as error:
+        logger.exception("Unable to load chart history")
+        raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
+    return {"snapshots": snapshots, "total": total, "limit": limit, "offset": offset}
+
+
 WORLDWIDE_CACHE_SECONDS = 300
-_worldwide_cache: dict[str, tuple[float, list[dict[str, object]], int, int, str]] = {}
+_worldwide_cache: dict[str, tuple[float, list[dict[str, object]], int, int, str, bool]] = {}
 _worldwide_cache_locks = {chart: Lock() for chart in CHARTS}
+_worldwide_fetch_locks = {chart: asyncio.Lock() for chart in CHARTS}
 
 
 def _fetch_chart_items(region: str, chart: str, limit: int = 100) -> list[dict[str, object]]:
@@ -299,57 +343,90 @@ def _fetch_chart_items(region: str, chart: str, limit: int = 100) -> list[dict[s
 
 
 @app.get("/api/chart")
-def get_chart(
+async def get_chart(
     region: str = Query(default="us", pattern="^[a-z]{2}$"),
     chart: Literal["songs", "albums", "videos"] = "songs",
     limit: int = Query(default=100, ge=10, le=100),
 ) -> dict[str, object]:
-    if region not in REGIONS.values():
+    if region not in REGION_NAMES_BY_CODE:
         raise HTTPException(status_code=422, detail="Choose a supported country or region.")
     try:
-        items = _fetch_chart_items(region, chart, limit)
+        items = await run_in_threadpool(_fetch_chart_items, region, chart, limit)
     except requests.RequestException as error:
         raise HTTPException(status_code=502, detail="Could not reach Apple’s chart feed. Please try again.") from error
     except ValueError as error:
         raise HTTPException(status_code=502, detail="Apple’s chart feed returned an unexpected response.") from error
-    return {"region": region, "chart": chart, "items": items}
+
+    history_saved = True
+    try:
+        await save_chart_snapshots(chart, [(region, REGION_NAMES_BY_CODE[region], items)])
+    except HistoryStorageError:
+        logger.exception("Unable to save chart snapshot")
+        history_saved = False
+    return {"region": region, "chart": chart, "items": items, "historySaved": history_saved}
+
+
+def _fetch_worldwide_chart(
+    chart: str,
+) -> tuple[list[dict[str, object]], int, int, str, list[tuple[str, str, list[dict[str, object]]]]]:
+    all_items: list[dict[str, object]] = []
+    snapshots: list[tuple[str, str, list[dict[str, object]]]] = []
+    failed_regions = 0
+    regions_available = 0
+    with ThreadPoolExecutor(max_workers=16) as executor:
+        future_regions = {
+            executor.submit(_fetch_chart_items, region_code, chart, 100): (region_name, region_code)
+            for region_name, region_code in REGIONS.items()
+        }
+        for future in as_completed(future_regions):
+            region_name, region_code = future_regions[future]
+            try:
+                region_items = future.result()
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                failed_regions += 1
+                continue
+            regions_available += 1
+            for item in region_items:
+                item["region"] = region_name
+                item["regionCode"] = region_code
+            all_items.extend(region_items)
+            snapshots.append((region_code, region_name, region_items))
+    return all_items, regions_available, failed_regions, datetime.now(timezone.utc).isoformat(timespec="seconds"), snapshots
 
 
 @app.get("/api/worldwide-chart")
-def get_worldwide_chart(
+async def get_worldwide_chart(
     chart: Literal["songs", "albums", "videos"] = "songs",
     terms: str = Query(default="", max_length=500),
 ) -> dict[str, object]:
-    now = time.monotonic()
-    with _worldwide_cache_locks[chart]:
-        cached = _worldwide_cache.get(chart)
+    async with _worldwide_fetch_locks[chart]:
+        now = time.monotonic()
+        with _worldwide_cache_locks[chart]:
+            cached = _worldwide_cache.get(chart)
+
         if cached and now - cached[0] < WORLDWIDE_CACHE_SECONDS:
-            _, all_items, regions_available, failed_regions, updated_at = cached
+            _, all_items, regions_available, failed_regions, updated_at, history_saved = cached
         else:
-            all_items: list[dict[str, object]] = []
-            failed_regions = 0
-            regions_available = 0
-            with ThreadPoolExecutor(max_workers=16) as executor:
-                future_regions = {
-                    executor.submit(_fetch_chart_items, region_code, chart, 100): (region_name, region_code)
-                    for region_name, region_code in REGIONS.items()
-                }
-                for future in as_completed(future_regions):
-                    region_name, region_code = future_regions[future]
-                    try:
-                        region_items = future.result()
-                    except (requests.RequestException, ValueError, KeyError, TypeError):
-                        failed_regions += 1
-                        continue
-                    regions_available += 1
-                    for item in region_items:
-                        item["region"] = region_name
-                        item["regionCode"] = region_code
-                    all_items.extend(region_items)
+            all_items, regions_available, failed_regions, updated_at, snapshots = await run_in_threadpool(
+                _fetch_worldwide_chart, chart
+            )
             if not regions_available:
                 raise HTTPException(status_code=502, detail="Could not reach any Apple chart storefronts. Please try again.")
-            updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            _worldwide_cache[chart] = (time.monotonic(), all_items, regions_available, failed_regions, updated_at)
+            history_saved = True
+            try:
+                await save_chart_snapshots(chart, snapshots)
+            except HistoryStorageError:
+                logger.exception("Unable to save worldwide chart snapshots")
+                history_saved = False
+            with _worldwide_cache_locks[chart]:
+                _worldwide_cache[chart] = (
+                    time.monotonic(),
+                    all_items,
+                    regions_available,
+                    failed_regions,
+                    updated_at,
+                    history_saved,
+                )
 
     search_terms = [term.strip().casefold() for term in re.split(r"[\n,]+", terms) if term.strip()][:10]
 
@@ -372,4 +449,5 @@ def get_worldwide_chart(
         "regionsTotal": len(REGIONS),
         "failedRegions": failed_regions,
         "updatedAt": updated_at,
+        "historySaved": history_saved,
     }

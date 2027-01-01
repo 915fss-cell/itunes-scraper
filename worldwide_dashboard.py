@@ -94,6 +94,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
       <nav class="site-nav" aria-label="Main navigation">
         <a href="/">Charts</a>
         <a href="/live-filter">Live filter</a>
+        <a href="/history">History</a>
       </nav>
     </div>
   </header>
@@ -325,9 +326,10 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         countLabel.textContent = `${payload.items.length} chart ${payload.items.length === 1 ? "entry" : "entries"} · ${payload.regionsAvailable} storefronts`;
         updatedLabel.textContent = `Updated ${new Date(payload.updatedAt).toLocaleString()}`;
         status.className = "status";
-        status.textContent = payload.failedRegions
+        const chartStatus = payload.failedRegions
           ? `${payload.items.length} matching chart entries across ${payload.regionsAvailable} storefronts · ${payload.failedRegions} storefront feeds unavailable.`
           : `${payload.items.length} matching chart entries across ${payload.regionsAvailable} storefronts.`;
+        status.textContent = payload.historySaved ? chartStatus : `${chartStatus} The latest history snapshot could not be saved.`;
       } catch (error) {
         if (error.name === "AbortError") return;
         latestPayload = null;
