@@ -365,7 +365,7 @@ WORLDWIDE_DASHBOARD_HTML = r"""<!doctype html>
         latestPayload = payload;
         renderResults();
         countLabel.textContent = `${payload.items.length} chart ${payload.items.length === 1 ? "entry" : "entries"} · ${payload.regionsAvailable} storefronts`;
-        updatedLabel.textContent = `Updated ${new Date(payload.updatedAt).toLocaleString()}`;
+        updatedLabel.textContent = `Updated ${new Date(payload.updatedAt).toLocaleString("en-US", { timeZone: "Asia/Seoul" })}`;
         status.className = "status";
         const chartStatus = payload.failedRegions
           ? `${payload.items.length} matching chart entries across ${payload.regionsAvailable} storefronts · ${payload.failedRegions} storefront feeds unavailable.`

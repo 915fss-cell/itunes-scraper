@@ -156,7 +156,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         <button class="chart-button" type="button" data-chart="videos">Top music videos</button>
       </div>
       <div class="hours-wrap" id="hours-wrap" hidden>
-        <div class="hours-heading"><h3>Choose an hour</h3><span class="timezone">UTC · 24-hour time</span></div>
+        <div class="hours-heading"><h3>Choose an hour</h3><span class="timezone">KST · 24-hour time</span></div>
         <div class="hours" id="hours" role="group" aria-label="Available snapshot hours"></div>
         <div class="times-wrap" id="times-wrap" hidden>
           <h4 class="times-heading">Choose a snapshot time</h4>
@@ -212,7 +212,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
 
     function formatDay(value) {
       return new Date(`${value}T12:00:00Z`).toLocaleDateString(undefined, {
-        weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "UTC"
+        weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Seoul"
       });
     }
 
@@ -232,7 +232,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
 
     function renderCalendar() {
       const monthDate = new Date(Date.UTC(visibleYear, visibleMonth - 1, 1));
-      const monthName = monthDate.toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
+      const monthName = monthDate.toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "Asia/Seoul" });
       monthTitle.textContent = monthName;
       previousMonthButton.disabled = visibleYear <= 2000 && visibleMonth <= 1;
       nextMonthButton.disabled = latestDate !== null && (visibleYear > Number(latestDate.slice(0, 4)) || (visibleYear === Number(latestDate.slice(0, 4)) && visibleMonth >= Number(latestDate.slice(5, 7))));
@@ -275,7 +275,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         const hours = available[button.dataset.chart] || [];
         button.disabled = hours.length === 0;
         button.setAttribute("aria-pressed", "false");
-        button.title = hours.length ? `${hours.length} saved UTC ${hours.length === 1 ? "hour" : "hours"}` : "No snapshots saved for this chart on this day";
+        button.title = hours.length ? `${hours.length} saved KST ${hours.length === 1 ? "hour" : "hours"}` : "No snapshots saved for this chart on this day";
       }
       renderCalendar();
       status.textContent = "Choose a chart to see its saved hours.";
@@ -302,7 +302,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         button.textContent = `${String(hour).padStart(2, "0")}:00`;
         button.disabled = !availableHours.includes(hour);
         button.setAttribute("aria-pressed", "false");
-        button.setAttribute("aria-label", `${String(hour).padStart(2, "0")}:00 UTC${button.disabled ? ", no saved data" : ", saved data available"}`);
+        button.setAttribute("aria-label", `${String(hour).padStart(2, "0")}:00 KST${button.disabled ? ", no saved data" : ", saved data available"}`);
         button.addEventListener("click", () => loadSnapshotTimes(hour));
         hoursList.append(button);
       }
@@ -455,7 +455,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       results.replaceChildren();
       const toolbar = document.createElement("div");
       toolbar.className = "results-toolbar";
-      addText(toolbar, "h2", "", `${chartLabels[selectedChart]} · ${formatSnapshotTime(selectedSnapshotTime)} UTC`);
+      addText(toolbar, "h2", "", `${chartLabels[selectedChart]} · ${formatSnapshotTime(selectedSnapshotTime)} KST`);
       const viewSwitch = document.createElement("div");
       viewSwitch.className = "view-switch";
       viewSwitch.setAttribute("role", "group");
@@ -483,7 +483,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
 
     function formatSnapshotTime(value) {
       return new Intl.DateTimeFormat(undefined, {
-        hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC"
+        hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Seoul"
       }).format(new Date(value));
     }
 
@@ -503,7 +503,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
       resultItems = [];
       resultSnapshots = [];
       status.className = "status";
-      status.textContent = `Loading saved times for ${String(hour).padStart(2, "0")}:00 UTC…`;
+      status.textContent = `Loading saved times for ${String(hour).padStart(2, "0")}:00 KST…`;
       try {
         const params = new URLSearchParams({ date: selectedDate, chart: selectedChart, hour: String(hour) });
         const response = await fetch(`/api/history/times?${params}`, { signal: controller.signal });
@@ -515,15 +515,15 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
           const button = document.createElement("button");
           button.type = "button";
           button.className = "time-button";
-          button.textContent = `${timeLabel} UTC`;
+          button.textContent = `${timeLabel} KST`;
           button.dataset.snapshotTime = snapshotTime;
           button.setAttribute("aria-pressed", "false");
-          button.setAttribute("aria-label", `Saved chart snapshot at ${formatDay(selectedDate)} ${timeLabel} UTC`);
+          button.setAttribute("aria-label", `Saved chart snapshot at ${formatDay(selectedDate)} ${timeLabel} KST`);
           button.addEventListener("click", () => loadSelectedTime(snapshotTime));
           timesList.append(button);
         }
         status.textContent = payload.times.length
-          ? `${payload.times.length} saved snapshot ${payload.times.length === 1 ? "time" : "times"} in ${String(hour).padStart(2, "0")}:00 UTC.`
+          ? `${payload.times.length} saved snapshot ${payload.times.length === 1 ? "time" : "times"} in ${String(hour).padStart(2, "0")}:00 KST.`
           : "No saved snapshots are available in this hour.";
       } catch (error) {
         if (error.name === "AbortError") return;
@@ -542,7 +542,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
         button.setAttribute("aria-pressed", String(button.dataset.snapshotTime === snapshotTime));
       }
       status.className = "status";
-      status.textContent = `Loading chart results from ${formatSnapshotTime(snapshotTime)} UTC…`;
+      status.textContent = `Loading chart results from ${formatSnapshotTime(snapshotTime)} KST…`;
       results.replaceChildren();
       resultItems = [];
       resultSnapshots = [];
@@ -580,7 +580,7 @@ HISTORY_PAGE_HTML = r"""<!doctype html>
           .filter((snapshot) => snapshot.items.length > 0);
         renderResults();
         results.scrollIntoView({ behavior: "smooth", block: "start" });
-        status.textContent = `${resultItems.length.toLocaleString()} selected chart entries across ${resultSnapshots.length} storefronts from ${formatSnapshotTime(snapshotTime)} UTC.`;
+        status.textContent = `${resultItems.length.toLocaleString()} selected chart entries across ${resultSnapshots.length} storefronts from ${formatSnapshotTime(snapshotTime)} KST.`;
       } catch (error) {
         if (error.name === "AbortError") return;
         status.className = "status error";

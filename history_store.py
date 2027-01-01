@@ -2,9 +2,13 @@ import asyncio
 import hashlib
 import os
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 from urllib.parse import urlparse
 
 import asyncpg
+
+
+KST = ZoneInfo("Asia/Seoul")
 
 
 class HistoryStorageError(RuntimeError):
@@ -87,8 +91,9 @@ async def _save_chart_snapshot(
 ) -> None:
     pool = await get_pool()
     item_rows = _snapshot_item_rows(items)
-    snapshot_date = fetched_at.date()
-    snapshot_hour = fetched_at.hour
+    fetched_at_kst = fetched_at.astimezone(KST)
+    snapshot_date = fetched_at_kst.date()
+    snapshot_hour = fetched_at_kst.hour
 
     try:
         async with pool.acquire() as connection:
@@ -152,17 +157,19 @@ async def list_history_calendar(year: int | None, month: int | None) -> dict[str
     pool = await get_pool()
     try:
         async with pool.acquire() as connection:
-            latest_date = await connection.fetchval("SELECT MAX(snapshot_date) FROM itunes_chart_snapshots")
+            latest_date = await connection.fetchval("SELECT MAX((fetched_at AT TIME ZONE 'Asia/Seoul')::date) FROM itunes_chart_snapshots")
             if year is None or month is None:
-                latest_date = latest_date or datetime.now(timezone.utc).date()
+                latest_date = latest_date or datetime.now(KST).date()
                 year, month = latest_date.year, latest_date.month
             rows = await connection.fetch(
                 """
-                SELECT snapshot_date, chart_type, ARRAY_AGG(DISTINCT snapshot_hour ORDER BY snapshot_hour) AS hours
+                SELECT (fetched_at AT TIME ZONE 'Asia/Seoul')::date AS snapshot_date, chart_type,
+                       ARRAY_AGG(DISTINCT EXTRACT(HOUR FROM fetched_at AT TIME ZONE 'Asia/Seoul')::smallint
+                                 ORDER BY EXTRACT(HOUR FROM fetched_at AT TIME ZONE 'Asia/Seoul')::smallint) AS hours
                 FROM itunes_chart_snapshots
-                WHERE snapshot_date >= make_date($1, $2, 1)
-                  AND snapshot_date < (make_date($1, $2, 1) + INTERVAL '1 month')::date
-                GROUP BY snapshot_date, chart_type
+                WHERE (fetched_at AT TIME ZONE 'Asia/Seoul')::date >= make_date($1, $2, 1)
+                  AND (fetched_at AT TIME ZONE 'Asia/Seoul')::date < (make_date($1, $2, 1) + INTERVAL '1 month')::date
+                GROUP BY (fetched_at AT TIME ZONE 'Asia/Seoul')::date, chart_type
                 ORDER BY snapshot_date
                 """,
                 year,
@@ -193,11 +200,11 @@ async def list_history_snapshot_times(
         async with pool.acquire() as connection:
             rows = await connection.fetch(
                 """
-                SELECT DISTINCT (date_trunc('minute', fetched_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS snapshot_time
+                SELECT DISTINCT date_trunc('minute', fetched_at) AS snapshot_time
                 FROM itunes_chart_snapshots
-                WHERE snapshot_date = $1
+                WHERE (fetched_at AT TIME ZONE 'Asia/Seoul')::date = $1
                   AND chart_type = $2
-                  AND snapshot_hour = $3
+                  AND EXTRACT(HOUR FROM fetched_at AT TIME ZONE 'Asia/Seoul')::smallint = $3
                 ORDER BY snapshot_time DESC
                 """,
                 snapshot_date,
@@ -257,9 +264,9 @@ async def list_history_snapshots(
     where = """
         ($1::text IS NULL OR region_code = $1)
         AND ($2::text IS NULL OR chart_type = $2)
-        AND ($3::date IS NULL OR snapshot_date = $3)
-        AND ($4::smallint IS NULL OR snapshot_hour = $4)
-        AND ($5::smallint IS NULL OR EXTRACT(MINUTE FROM fetched_at AT TIME ZONE 'UTC')::smallint = $5)
+        AND ($3::date IS NULL OR (fetched_at AT TIME ZONE 'Asia/Seoul')::date = $3)
+        AND ($4::smallint IS NULL OR EXTRACT(HOUR FROM fetched_at AT TIME ZONE 'Asia/Seoul')::smallint = $4)
+        AND ($5::smallint IS NULL OR EXTRACT(MINUTE FROM fetched_at AT TIME ZONE 'Asia/Seoul')::smallint = $5)
     """
 
     try:
@@ -275,10 +282,13 @@ async def list_history_snapshots(
             rows = await connection.fetch(
                 f"""
                 WITH selected_snapshots AS (
-                    SELECT id, region_code, region_name, chart_type, snapshot_date, snapshot_hour, fetched_at, item_count
+                    SELECT id, region_code, region_name, chart_type,
+                           (fetched_at AT TIME ZONE 'Asia/Seoul')::date AS snapshot_date,
+                           EXTRACT(HOUR FROM fetched_at AT TIME ZONE 'Asia/Seoul')::smallint AS snapshot_hour,
+                           fetched_at, item_count
                     FROM itunes_chart_snapshots
                     WHERE {where}
-                    ORDER BY snapshot_date DESC, fetched_at DESC, region_name ASC, chart_type ASC, id DESC
+                    ORDER BY fetched_at DESC, region_name ASC, chart_type ASC, id DESC
                     LIMIT $6 OFFSET $7
                 )
                 SELECT
@@ -304,16 +314,15 @@ async def list_history_snapshots(
                     FROM itunes_chart_snapshots AS previous
                     WHERE previous.region_code = s.region_code
                       AND previous.chart_type = s.chart_type
-                      AND (previous.snapshot_date, previous.fetched_at, previous.id)
-                          < (s.snapshot_date, s.fetched_at, s.id)
-                    ORDER BY previous.snapshot_date DESC, previous.fetched_at DESC, previous.id DESC
+                      AND (previous.fetched_at, previous.id) < (s.fetched_at, s.id)
+                    ORDER BY previous.fetched_at DESC, previous.id DESC
                     LIMIT 1
                 ) AS previous_snapshot ON TRUE
                 LEFT JOIN itunes_chart_snapshot_items AS i ON i.snapshot_id = s.id
                 LEFT JOIN itunes_chart_snapshot_items AS previous_item
                     ON previous_item.snapshot_id = previous_snapshot.id
                     AND previous_item.item_id = i.item_id
-                ORDER BY s.snapshot_date DESC, s.fetched_at DESC, s.region_name ASC, s.chart_type ASC, i.rank ASC
+                ORDER BY s.fetched_at DESC, s.region_name ASC, s.chart_type ASC, i.rank ASC
                 """,
                 region_code,
                 chart_type,
