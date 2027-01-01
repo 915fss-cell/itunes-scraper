@@ -251,6 +251,98 @@ async def list_previous_chart_ranks(chart_type: str) -> tuple[dict[str, dict[str
     return ranks, regions_with_previous
 
 
+async def list_latest_chart_snapshots(chart_type: str) -> list[dict[str, object]]:
+    pool = await get_pool()
+    try:
+        async with pool.acquire() as connection:
+            rows = await connection.fetch(
+                """
+                WITH latest AS (
+                    SELECT MAX(fetched_at) AS fetched_at
+                    FROM itunes_chart_snapshots
+                    WHERE chart_type = $1
+                ), selected_snapshots AS (
+                    SELECT s.id, s.region_code, s.region_name, s.chart_type,
+                           (s.fetched_at AT TIME ZONE 'Asia/Seoul')::date AS snapshot_date,
+                           EXTRACT(HOUR FROM s.fetched_at AT TIME ZONE 'Asia/Seoul')::smallint AS snapshot_hour,
+                           s.fetched_at, s.item_count
+                    FROM itunes_chart_snapshots AS s
+                    JOIN latest AS l ON s.fetched_at = l.fetched_at
+                    WHERE s.chart_type = $1
+                )
+                SELECT
+                    s.id AS snapshot_id,
+                    s.region_code,
+                    s.region_name,
+                    s.chart_type,
+                    s.snapshot_date,
+                    s.snapshot_hour,
+                    s.fetched_at,
+                    s.item_count,
+                    i.item_id,
+                    i.rank,
+                    previous_snapshot.id AS previous_snapshot_id,
+                    previous_item.rank AS previous_rank,
+                    i.title,
+                    i.artist,
+                    i.image_url,
+                    i.store_url
+                FROM selected_snapshots AS s
+                LEFT JOIN LATERAL (
+                    SELECT previous.id
+                    FROM itunes_chart_snapshots AS previous
+                    WHERE previous.region_code = s.region_code
+                      AND previous.chart_type = s.chart_type
+                      AND (previous.fetched_at, previous.id) < (s.fetched_at, s.id)
+                    ORDER BY previous.fetched_at DESC, previous.id DESC
+                    LIMIT 1
+                ) AS previous_snapshot ON TRUE
+                LEFT JOIN itunes_chart_snapshot_items AS i ON i.snapshot_id = s.id
+                LEFT JOIN itunes_chart_snapshot_items AS previous_item
+                    ON previous_item.snapshot_id = previous_snapshot.id
+                    AND previous_item.item_id = i.item_id
+                ORDER BY s.region_name ASC, i.rank ASC
+                """,
+                chart_type,
+            )
+    except Exception as error:
+        raise HistoryStorageError("Could not read the latest chart snapshots.") from error
+
+    snapshots_by_id: dict[int, dict[str, object]] = {}
+    for row in rows:
+        snapshot_id = row["snapshot_id"]
+        snapshot = snapshots_by_id.get(snapshot_id)
+        if snapshot is None:
+            snapshot = {
+                "id": snapshot_id,
+                "regionCode": row["region_code"],
+                "region": row["region_name"],
+                "chart": row["chart_type"],
+                "date": row["snapshot_date"].isoformat(),
+                "hour": row["snapshot_hour"],
+                "fetchedAt": row["fetched_at"].isoformat(),
+                "itemCount": row["item_count"],
+                "hasPreviousSnapshot": row["previous_snapshot_id"] is not None,
+                "items": [],
+            }
+            snapshots_by_id[snapshot_id] = snapshot
+
+        if row["item_id"] is not None:
+            snapshot["items"].append(
+                {
+                    "itemId": row["item_id"],
+                    "rank": row["rank"],
+                    "previousRank": row["previous_rank"],
+                    "title": row["title"],
+                    "artist": row["artist"],
+                    "image": row["image_url"],
+                    "link": row["store_url"],
+                }
+            )
+
+    return list(snapshots_by_id.values())
+
+
 async def list_history_snapshots(
     region_code: str | None,
     chart_type: str | None,

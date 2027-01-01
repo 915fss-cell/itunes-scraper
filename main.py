@@ -22,6 +22,7 @@ from history_store import (
     list_history_calendar,
     list_history_snapshot_times,
     list_history_snapshots,
+    list_latest_chart_snapshots,
     list_previous_chart_ranks,
     save_chart_snapshots,
 )
@@ -534,10 +535,33 @@ async def get_cached_worldwide_chart(
 ) -> dict[str, object]:
     with _worldwide_cache_locks[chart]:
         cached = _worldwide_cache.get(chart)
-    if cached is None:
-        raise HTTPException(status_code=409, detail="No chart scan is available yet. Select Scan all charts first.")
 
-    _, all_items, regions_available, failed_regions, updated_at, history_saved = cached
+    if cached is None:
+        try:
+            snapshots = await list_latest_chart_snapshots(chart)
+        except HistoryStorageError as error:
+            logger.exception("Unable to load latest saved chart results")
+            raise HTTPException(status_code=503, detail="History storage is temporarily unavailable.") from error
+        if not snapshots:
+            raise HTTPException(status_code=409, detail="No chart scan or saved history is available yet.")
+
+        all_items = [
+            {
+                **item,
+                "regionCode": snapshot["regionCode"],
+                "region": snapshot["region"],
+                "hasPreviousSnapshot": snapshot["hasPreviousSnapshot"],
+            }
+            for snapshot in snapshots
+            for item in snapshot["items"]
+        ]
+        regions_available = len(snapshots)
+        failed_regions = max(0, len(REGIONS) - regions_available)
+        updated_at = str(snapshots[0]["fetchedAt"])
+        history_saved = True
+    else:
+        _, all_items, regions_available, failed_regions, updated_at, history_saved = cached
+
     search_terms = [term.strip().casefold() for term in terms.replace(",", "\n").splitlines() if term.strip()][:10]
 
     def selected_item_matches(item: dict[str, object]) -> bool:
